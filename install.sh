@@ -61,7 +61,7 @@ After=network.target
 [Service]
 WorkingDirectory=$(pwd)
 ${environment}
-ExecStart=$(command -v node) server.mjs
+ExecStart=$(command -v node) --disable-warning=ExperimentalWarning server.mjs
 Restart=on-failure
 
 [Install]
@@ -150,7 +150,7 @@ if [[ "${1:-}" == "start" ]]; then
     systemctl status lotweb --no-pager
     exit 0
   fi
-  exec node server.mjs
+  exec node --disable-warning=ExperimentalWarning server.mjs
 fi
 
 if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then

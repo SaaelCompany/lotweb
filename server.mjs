@@ -5,7 +5,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PGlite } from "@electric-sql/pglite";
+import { DatabaseSync } from "node:sqlite";
 import pg from "pg";
 import nodemailer from "nodemailer";
 import QRCode from "qrcode";
@@ -38,6 +38,7 @@ if (process.argv[2] === "setup") {
 PORT=3000
 # Домен без порта. Пустая строка — сайт откроется по http://IP на порту 80.
 SITE_HOST=
+# Необязательно. Если указан, при первом запуске строки один раз копируются в data/shop.db.
 # DATABASE_URL=postgres://lot:password@127.0.0.1:5432/lot
 
 PLATEGA_MERCHANT_ID=
@@ -189,6 +190,7 @@ function env(name) {
 
 const panelStore = new AsyncLocalStorage();
 const settingsFile = join(root, "data", "shop.json");
+const sqliteFile = join(root, "data", "shop.db");
 const paymentMethods = [2, 3, 11, 12, 13, 14];
 let settingsCache = { mtime: -1, data: null };
 
@@ -515,65 +517,165 @@ async function subscriptionRoot() {
   return value;
 }
 
-async function sql(text, params = []) {
-  if (databaseUrl !== "") {
-    state.pool ??= new pg.Pool({ connectionString: databaseUrl, max: 5 });
-    return (await state.pool.query(text, params)).rows;
+function toSqliteSchema(statement) {
+  const text = statement.trim();
+  if (/^create sequence\b/i.test(text)) return "";
+  return text
+    .replace(/timestamptz/gi, "text")
+    .replace(/\bbigserial\b/gi, "integer")
+    .replace(/\bboolean\b/gi, "integer")
+    .replace(/\bdefault\s+now\(\)/gi, "default (lot_now())")
+    .replace(/\btrue\b/gi, "1")
+    .replace(/\bfalse\b/gi, "0")
+    .replace(/\badd column if not exists\b/gi, "add column");
+}
+
+function adaptSql(text, params = []) {
+  if (/^alter sequence order_inv_seq restart\b/i.test(text.trim())) {
+    return { sqlText: "update order_inv set value = 1000 where id = 1", params: [] };
   }
-  const db = await localDb();
-  return (await db.query(text, params)).rows;
+  let sqlText = text.replace(/::text/gi, "").replace(/\bfor update\b/gi, "");
+  sqlText = sqlText.replace(/now\(\)\s*([+-])\s*interval\s+'(\d+)\s+(\w+)'/gi, (_, sign, amount, unit) => `lot_shift('${sign}', ${amount}, '${unit}')`);
+  sqlText = sqlText.replace(/\bnow\(\)/gi, "lot_now()");
+  sqlText = sqlText.replace(/nextval\('order_inv_seq'\)/gi, "lot_next_inv()");
+  const ordered = [];
+  let seen = false;
+  sqlText = sqlText.replace(/\$(\d+)/g, (_, index) => {
+    seen = true;
+    ordered.push(params[Number(index) - 1]);
+    return "?";
+  });
+  return { sqlText, params: seen ? ordered : params };
+}
+
+function sqliteRows(db, text, params = []) {
+  const adapted = adaptSql(text, params.map(sqliteValue));
+  const statement = db.prepare(adapted.sqlText);
+  const args = adapted.params;
+  const reads = /^\s*(select|with|pragma)\b/i.test(adapted.sqlText) || /\breturning\b/i.test(adapted.sqlText);
+  if (!reads) {
+    if (args.length) statement.run(...args);
+    else statement.run();
+    return [];
+  }
+  const list = args.length ? statement.all(...args) : statement.all();
+  return list.map((row) => ({ ...row }));
+}
+
+function shiftIso(sign, amount, unit) {
+  const name = String(unit || "").toLowerCase().replace(/s$/, "");
+  const scale = { second: 1000, minute: 60_000, hour: 3_600_000, day: 86_400_000 }[name] || 0;
+  const direction = String(sign).includes("-") ? -1 : 1;
+  return new Date(Date.now() + direction * Number(amount) * scale).toISOString();
+}
+
+function openSqlite() {
+  mkdirSync(dirname(sqliteFile), { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(sqliteFile);
+  chmodSync(sqliteFile, 0o600);
+  db.exec("pragma foreign_keys = on");
+  db.function("lot_now", () => new Date().toISOString());
+  db.function("lot_shift", (sign, amount, unit) => shiftIso(sign, amount, unit));
+  db.function("lot_next_inv", () => {
+    const row = db.prepare("select value from order_inv where id = 1").get();
+    const next = Number(row?.value ?? 1000);
+    db.prepare("update order_inv set value = ? where id = 1").run(next + 1);
+    return next;
+  });
+  for (const statement of SCHEMA) {
+    const text = toSqliteSchema(statement);
+    if (!text) continue;
+    try {
+      db.exec(text);
+    } catch (error) {
+      if (!/duplicate column name/i.test(error instanceof Error ? error.message : "")) throw error;
+    }
+  }
+  db.exec("create table if not exists order_inv (id integer primary key, value integer not null)");
+  db.prepare("insert into order_inv (id, value) values (1, 1000) on conflict (id) do nothing").run();
+  state.sqlite = db;
+}
+
+let sqliteQueue = Promise.resolve();
+
+function enqueueSqlite(fn) {
+  const run = sqliteQueue.then(fn, fn);
+  sqliteQueue = run.then(() => {}, () => {});
+  return run;
+}
+
+async function sql(text, params = []) {
+  return enqueueSqlite(() => sqliteRows(state.sqlite, text, params));
 }
 
 async function transaction(fn) {
-  if (databaseUrl !== "") {
-    state.pool ??= new pg.Pool({ connectionString: databaseUrl, max: 5 });
-    const client = await state.pool.connect();
+  return enqueueSqlite(async () => {
+    const db = state.sqlite;
+    db.exec("begin");
     try {
-      await client.query("begin");
-      const result = await fn(async (text, params = []) => (await client.query(text, params)).rows);
-      await client.query("commit");
+      const result = await fn(async (text, params = []) => sqliteRows(db, text, params));
+      db.exec("commit");
       return result;
     } catch (error) {
-      await client.query("rollback");
+      db.exec("rollback");
       throw error;
-    } finally {
-      client.release();
     }
-  }
-  const db = await localDb();
-  await db.exec("begin");
-  try {
-    const result = await fn(async (text, params = []) => (await db.query(text, params)).rows);
-    await db.exec("commit");
-    return result;
-  } catch (error) {
-    await db.exec("rollback");
-    throw error;
-  }
-}
-
-async function localDb() {
-  state.local ??= startLocal().catch((error) => {
-    state.local = undefined;
-    throw error;
   });
-  return state.local;
 }
 
-async function startLocal() {
-  const db = new PGlite();
-  for (const statement of SCHEMA) await db.exec(statement);
-  await ensureCatalog(async (text, params = []) => (await db.query(text, params)).rows);
-  return db;
+function sqliteValue(value) {
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value === "boolean") return value ? 1 : 0;
+  if (typeof value === "bigint") return Number(value);
+  return value ?? null;
 }
 
-async function applyPostgresSchema() {
-  if (!databaseUrl) return;
-  const client = new pg.Client({ connectionString: process.env.DATABASE_URL_UNPOOLED?.trim() || databaseUrl });
-  await client.connect();
+async function importPostgres() {
+  if (!databaseUrl || !state.sqlite) return;
+  const marked = state.sqlite.prepare("select value from shop_meta where key = 'pg-import'").get();
+  if (marked?.value === "1") return;
+  const client = new pg.Client({
+    connectionString: process.env.DATABASE_URL_UNPOOLED?.trim() || databaseUrl,
+    connectionTimeoutMillis: 8000,
+  });
   try {
-    for (const statement of SCHEMA) await client.query(statement);
-    await ensureCatalog(async (text, params = []) => (await client.query(text, params)).rows);
+    await client.connect();
+  } catch {
+    console.error("Postgres не прочитан, сайт продолжает работу с файлом data/shop.db");
+    try { await client.end(); } catch { /* connection was not opened */ }
+    return;
+  }
+  try {
+    const users = await client.query("select count(*)::int as count from users");
+    const orders = await client.query("select count(*)::int as count from orders");
+    const hasRows = Number(users.rows[0]?.count || 0) + Number(orders.rows[0]?.count || 0) > 0;
+    if (hasRows) {
+      const tables = ["users", "plans", "vpn_keys", "orders", "sessions", "shop_meta"];
+      state.sqlite.exec("pragma foreign_keys = off");
+      state.sqlite.exec("begin");
+      try {
+        for (const table of ["orders", "sessions", "vpn_keys", "plans", "users", "shop_meta"]) state.sqlite.exec(`delete from ${table}`);
+        for (const table of tables) {
+          const result = await client.query(`select * from ${table}`);
+          for (const row of result.rows) {
+            const columns = Object.keys(row);
+            const placeholders = columns.map(() => "?").join(",");
+            const values = columns.map((column) => sqliteValue(row[column]));
+            state.sqlite.prepare(`insert into ${table} (${columns.join(",")}) values (${placeholders})`).run(...values);
+          }
+        }
+        const maxInv = state.sqlite.prepare("select max(inv_id) as max_inv from orders").get();
+        const nextInv = Number(maxInv?.max_inv || 999) + 1;
+        if (nextInv > 1000) state.sqlite.prepare("update order_inv set value = ? where id = 1").run(nextInv);
+        state.sqlite.exec("commit");
+      } catch (error) {
+        state.sqlite.exec("rollback");
+        throw error;
+      } finally {
+        state.sqlite.exec("pragma foreign_keys = on");
+      }
+    }
+    state.sqlite.prepare("insert into shop_meta (key, value) values ('pg-import', '1') on conflict (key) do update set value = excluded.value").run();
   } finally {
     await client.end();
   }
@@ -2243,6 +2345,7 @@ const server = http.createServer((req, res) => {
   });
 });
 
-await applyPostgresSchema();
-if (!databaseUrl) await localDb();
+openSqlite();
+await importPostgres();
+await ensureCatalog(sql);
 server.listen(PORT, BIND);
