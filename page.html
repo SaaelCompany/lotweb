@@ -528,6 +528,20 @@
     .panel-count { font-weight:700; }
     .check { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
     .check input { width: auto; accent-color: var(--primary); }
+    .admin-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 6px; }
+    .admin-tab {
+      border: 1px solid var(--line-strong);
+      background: #fff;
+      border-radius: 999px;
+      padding: 8px 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .admin-tab[aria-selected="true"] {
+      background: var(--gradient);
+      color: #fff;
+      border-color: transparent;
+    }
 
     /* ---------- Docs ---------- */
     .doc {
@@ -713,28 +727,45 @@
 
   <template id="tpl-admin">
     <div class="wrap section"><p class="kicker">Админ</p><h1>Настройки магазина</h1>
-      <p class="muted">Панель, оплата и цены сохраняются здесь и начинают работать сразу. Почта администратора по-прежнему задаётся в ADMIN_EMAIL. Callback URL в кабинете платёжной системы: адрес этого сайта по HTTPS с путём /api/platega/callback.</p>
-      <h2>Резервная копия</h2>
-      <p class="muted">Файл хранит пользователей, ключи, счета и тарифы. Панели и оплата в него не входят: они остаются на этой странице. Восстановление заменяет текущую базу содержимым файла.</p>
-      <p class="backup-actions">
-        <button id="backup-download" class="btn" type="button">Скачать копию</button>
-        <button id="backup-restore" class="ghost" type="button">Восстановить из файла</button>
-        <input id="backup-file" type="file" accept=".db,.sqlite,application/octet-stream" hidden>
-      </p>
-      <p id="backup-note" class="muted"></p>
-      <h2>Оплата</h2>
-      <form id="payment-form" class="card settings-card"></form>
-      <h2>Панели 3x-ui</h2>
-      <p class="muted">Новый ключ создаётся на той панели, где больше свободных мест. Когда счётчик доходит до лимита, панель пропускается.</p>
-      <div id="panel-list"></div>
-      <h2>Новая панель</h2>
-      <form id="create-panel" class="card settings-card"></form>
-      <div class="key-head"><h2>Последние счета</h2><button id="clear-bills" class="ghost" type="button">Очистить счета</button></div>
-      <p class="muted">Кнопка удаляет только список счетов. Тарифы, ключи в кабинетах и клиенты в панели остаются.</p>
-      <div class="orders" id="bills"></div>
-      <h2>Тарифы</h2><div class="admin-list" id="plan-list"></div>
-      <h2>Новый тариф</h2>
-      <form class="admin-row" id="create-plan"></form>
+      <div class="admin-tabs" role="tablist">
+        <button class="admin-tab" type="button" role="tab" data-tab="payment" aria-selected="true">Оплата</button>
+        <button class="admin-tab" type="button" role="tab" data-tab="panels" aria-selected="false">Панели</button>
+        <button class="admin-tab" type="button" role="tab" data-tab="bills" aria-selected="false">Счета</button>
+        <button class="admin-tab" type="button" role="tab" data-tab="plans" aria-selected="false">Тарифы</button>
+        <button class="admin-tab" type="button" role="tab" data-tab="backup" aria-selected="false">Копия</button>
+      </div>
+      <section class="admin-panel" data-panel="payment">
+        <p class="muted">Панель, оплата и цены сохраняются здесь и начинают работать сразу. Почта администратора по-прежнему задаётся в ADMIN_EMAIL. Callback URL в кабинете платёжной системы: адрес этого сайта по HTTPS с путём /api/platega/callback.</p>
+        <h2>Оплата</h2>
+        <form id="payment-form" class="card settings-card"></form>
+      </section>
+      <section class="admin-panel" data-panel="panels" hidden>
+        <h2>Панели 3x-ui</h2>
+        <p class="muted">Новый ключ создаётся на той панели, где больше свободных мест. Когда счётчик доходит до лимита, панель пропускается.</p>
+        <div id="panel-list"></div>
+        <h2>Новая панель</h2>
+        <form id="create-panel" class="card settings-card"></form>
+      </section>
+      <section class="admin-panel" data-panel="bills" hidden>
+        <div class="key-head"><h2>Последние счета</h2><button id="clear-bills" class="ghost" type="button">Очистить счета</button></div>
+        <p class="muted">Кнопка удаляет только список счетов. Тарифы, ключи в кабинетах и клиенты в панели остаются.</p>
+        <div class="orders" id="bills"></div>
+      </section>
+      <section class="admin-panel" data-panel="plans" hidden>
+        <h2>Тарифы</h2><div class="admin-list" id="plan-list"></div>
+        <h2>Новый тариф</h2>
+        <form class="admin-row" id="create-plan"></form>
+      </section>
+      <section class="admin-panel" data-panel="backup" hidden>
+        <h2>Резервная копия</h2>
+        <p class="muted">Файл хранит пользователей, ключи, счета и тарифы. Панели и оплата в него не входят: они остаются на этой странице. Восстановление заменяет текущую базу содержимым файла.</p>
+        <p class="backup-actions">
+          <button id="backup-download" class="btn" type="button">Скачать копию</button>
+          <button id="backup-restore" class="ghost" type="button">Восстановить из файла</button>
+          <input id="backup-file" type="file" accept=".db,.sqlite,application/octet-stream" hidden>
+        </p>
+        <p id="backup-note" class="muted"></p>
+      </section>
     </div>
   </template>
 
@@ -1186,6 +1217,21 @@
       if (response.status === 401) { location.href = "/login?next=/admin"; return; }
       if (!response.ok) { mount("tpl-denied"); return; }
       mount("tpl-admin");
+      const adminTabs = ["payment", "panels", "bills", "plans", "backup"];
+      const showAdminTab = (name, updateHash) => {
+        const tab = adminTabs.includes(name) ? name : "payment";
+        document.querySelectorAll(".admin-tab").forEach((button) => {
+          button.setAttribute("aria-selected", button.dataset.tab === tab ? "true" : "false");
+        });
+        document.querySelectorAll(".admin-panel").forEach((panel) => {
+          panel.hidden = panel.dataset.panel !== tab;
+        });
+        if (updateHash && location.hash !== `#${tab}`) history.replaceState(null, "", `#${tab}`);
+      };
+      document.querySelectorAll(".admin-tab").forEach((button) => {
+        button.onclick = () => showAdminTab(button.dataset.tab, true);
+      });
+      showAdminTab(location.hash.slice(1), false);
       const backupNote = document.getElementById("backup-note");
       document.getElementById("backup-download").onclick = async () => {
         backupNote.textContent = "";
