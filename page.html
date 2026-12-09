@@ -44,18 +44,20 @@
         radial-gradient(ellipse 900px 500px at 50% -10%, rgba(99,102,241,.08), transparent 70%),
         var(--bg);
       font-family: "Golos Text", "Segoe UI", system-ui, sans-serif;
-      line-height: 1.55;
+      line-height: 1.45;
       -webkit-font-smoothing: antialiased;
     }
 
     a { color: inherit; }
     button, input, textarea, select { font: inherit; color: inherit; }
     h1, h2, h3 { margin: 0; font-weight: 700; letter-spacing: -0.02em; color: var(--ink); }
-    h1 { font-size: 34px; line-height: 1.2; }
-    h2 { font-size: 20px; }
+    h1 { font-size: 26px; line-height: 1.2; }
+    h2 { font-size: 18px; }
 
     .wrap { width: min(1080px, calc(100% - 32px)); margin: 0 auto; }
-    .section { padding: 44px 0 12px; }
+    .section { padding: 22px 0 8px; }
+    .auth-page { display: flex; justify-content: center; }
+    .auth-page .card { width: min(380px, 100%); }
 
     /* ---------- Header ---------- */
     .topbar {
@@ -74,14 +76,14 @@
       align-items: center;
       column-gap: 16px;
       row-gap: 2px;
-      min-height: 64px;
-      padding: 12px 0 10px;
+      min-height: 52px;
+      padding: 8px 0;
     }
     .logo {
       grid-area: brand;
       text-decoration: none;
       font-weight: 800;
-      font-size: 20px;
+      font-size: 18px;
       letter-spacing: -0.03em;
       background: var(--gradient);
       -webkit-background-clip: text;
@@ -144,9 +146,9 @@
       background: radial-gradient(circle, rgba(6,182,212,.10), transparent 65%);
       pointer-events: none;
     }
-    .hero-intro { position: relative; padding: 56px 0 64px; }
+    .hero-intro { position: relative; padding: 28px 0 32px; }
     .hero-intro h1 {
-      font-size: 38px;
+      font-size: 28px;
       letter-spacing: -0.03em;
       background: linear-gradient(120deg, #0f172a 0%, #4f46e5 100%);
       -webkit-background-clip: text;
@@ -156,13 +158,13 @@
     .hero-intro .lede {
       margin: 10px 0 0;
       color: var(--muted);
-      font-size: 17px;
+      font-size: 15px;
     }
     .lede {
       margin: 12px 0 0;
       max-width: 520px;
       color: var(--muted);
-      font-size: 17px;
+      font-size: 15px;
     }
 
     .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 20px; }
@@ -232,20 +234,20 @@
     }
     .ready a:hover { border-bottom-color: var(--primary); }
 
-    .hero-intro h2 { margin-top: 40px; font-size: 22px; }
+    .hero-intro h2 { margin-top: 24px; font-size: 20px; }
     .hero-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
 
     /* ---------- Buttons ---------- */
     .btn, .ghost, .lime {
       border-radius: 10px;
-      padding: 11px 18px;
+      padding: 8px 14px;
       cursor: pointer;
       text-decoration: none;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       font-weight: 600;
-      font-size: 15px;
+      font-size: 14px;
       transition: transform .15s ease, box-shadow .2s ease, background .2s ease, border-color .2s ease, color .2s ease;
       border: none;
       white-space: nowrap;
@@ -290,8 +292,8 @@
       border: 1px solid var(--line-strong);
       background: #fff;
       border-radius: 10px;
-      padding: 11px 14px;
-      font-size: 15px;
+      padding: 8px 12px;
+      font-size: 14px;
       transition: border-color .15s ease, box-shadow .15s ease;
     }
     input:focus, textarea:focus, select:focus {
@@ -338,7 +340,7 @@
       background: var(--card);
       border: 1px solid var(--line);
       border-radius: var(--radius-lg);
-      padding: 24px;
+      padding: 16px;
       box-shadow: var(--shadow-xs);
     }
     .card.stack { gap: 16px; }
@@ -355,7 +357,7 @@
       background: #fff;
       border: 1px solid var(--line);
       border-radius: var(--radius-lg);
-      padding: 24px;
+      padding: 16px;
       display: flex;
       flex-direction: column;
       gap: 10px;
@@ -391,7 +393,7 @@
       letter-spacing: .01em;
     }
     .price {
-      font-size: 38px;
+      font-size: 28px;
       font-weight: 800;
       letter-spacing: -0.03em;
       margin: 4px 0;
@@ -445,7 +447,7 @@
       background: #fff;
       border: 1px solid var(--line);
       border-radius: var(--radius-lg);
-      padding: 22px;
+      padding: 14px;
       box-shadow: var(--shadow-xs);
       transition: box-shadow .2s ease, border-color .2s ease;
     }
@@ -577,11 +579,26 @@
       color: var(--primary);
     }
 
+    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 12px; }
+    .stat {
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 10px 12px;
+    }
+    .stat b { display: block; font-size: 22px; line-height: 1.15; letter-spacing: -0.03em; }
+    .stat span { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
+    .stat-block { margin-top: 16px; }
+    .meter.wide { margin-top: 6px; }
+    .visit-row, .activity-line { display: grid; grid-template-columns: 92px 1fr auto; gap: 8px; align-items: center; font-size: 13px; margin-top: 6px; }
+    .activity-line { grid-template-columns: 1fr; }
+    .visit-row i { display: block; height: 8px; border-radius: 99px; background: var(--gradient); }
+
     /* ---------- Footer ---------- */
     .site-footer {
       background: #0b1120;
       color: #94a3b8;
-      margin-top: 72px;
+      margin-top: 36px;
       position: relative;
       overflow: hidden;
     }
@@ -624,9 +641,9 @@
       .site-footer .wrap {
         grid-template-columns: 1fr;
       }
-      .hero-intro .know, .settings-grid { grid-template-columns: 1fr; }
-      .hero-intro h1 { font-size: 30px; }
-      .price { font-size: 32px; }
+      .hero-intro .know, .settings-grid, .stats { grid-template-columns: 1fr 1fr; }
+      .hero-intro h1 { font-size: 24px; }
+      .price { font-size: 26px; }
       .user { display: none; }
       .order-line { flex-direction: column; align-items: flex-start; }
       .topbar-inner {
@@ -640,8 +657,9 @@
     }
     @media (max-width: 600px) {
       .hero-intro .know { grid-template-columns: 1fr; }
-      .hero-intro { padding: 40px 0 44px; }
-      .hero-intro h1 { font-size: 26px; }
+      .hero-intro { padding: 24px 0 28px; }
+      .hero-intro h1 { font-size: 22px; }
+      .stats { grid-template-columns: 1fr 1fr; }
       .doc { padding: 20px; }
       .card, .tariff { padding: 20px; }
       .site-footer .wrap { gap: 24px; padding: 40px 0 36px; }
@@ -682,7 +700,7 @@
   </template>
 
   <template id="tpl-login">
-    <div class="wrap section"><div class="card stack" style="max-width:420px"><p class="kicker">Вход</p><h1>Почта</h1>
+    <div class="wrap section auth-page"><div class="card stack"><p class="kicker">Вход</p><h1>Почта</h1>
       <p class="muted">На почту придёт код из 6 цифр. Пароль не нужен.</p>
       <p class="error" id="link-error" hidden>Ссылка устарела или уже использована. Запросите новую.</p>
       <form id="ask" class="stack"><label>Почта<input type="email" name="email" autocomplete="email" required placeholder="name@mail.ru"></label><button class="btn full" type="submit">Получить код</button></form>
@@ -708,7 +726,7 @@
   </template>
 
   <template id="tpl-pay">
-    <div class="wrap section"><div class="card stack" style="max-width:440px">
+    <div class="wrap section auth-page"><div class="card stack">
       <p class="kicker" id="inv"></p><h1 id="title"></h1><p class="price" id="price"></p>
       <p id="offer"></p>
       <p class="muted" id="hint"></p>
@@ -719,23 +737,29 @@
   </template>
 
   <template id="tpl-success">
-    <div class="wrap section"><div class="card stack" style="max-width:640px"><p class="kicker">Оплата</p><h1>Ключ</h1><div id="status"><p>Проверяем оплату…</p></div></div></div>
+    <div class="wrap section auth-page"><div class="card stack"><p class="kicker">Оплата</p><h1>Ключ</h1><div id="status"><p>Проверяем оплату…</p></div></div></div>
   </template>
 
   <template id="tpl-fail">
-    <div class="wrap section"><div class="card stack" style="max-width:560px"><p class="kicker">Оплата</p><h1>Платёж не прошёл</h1><p>Деньги не списаны, ключ не менялся. Можно вернуться в кабинет и создать счёт ещё раз.</p><a class="btn" href="/cabinet">В кабинет</a></div></div>
+    <div class="wrap section auth-page"><div class="card stack"><p class="kicker">Оплата</p><h1>Платёж не прошёл</h1><p>Деньги не списаны, ключ не менялся. Можно вернуться в кабинет и создать счёт ещё раз.</p><a class="btn" href="/cabinet">В кабинет</a></div></div>
   </template>
 
   <template id="tpl-admin">
     <div class="wrap section"><p class="kicker">Админ</p><h1>Настройки магазина</h1>
       <div class="admin-tabs" role="tablist">
-        <button class="admin-tab" type="button" role="tab" data-tab="payment" aria-selected="true">Оплата</button>
+        <button class="admin-tab" type="button" role="tab" data-tab="stats" aria-selected="true">Обзор</button>
+        <button class="admin-tab" type="button" role="tab" data-tab="payment" aria-selected="false">Оплата</button>
         <button class="admin-tab" type="button" role="tab" data-tab="panels" aria-selected="false">Панели</button>
         <button class="admin-tab" type="button" role="tab" data-tab="bills" aria-selected="false">Счета</button>
         <button class="admin-tab" type="button" role="tab" data-tab="plans" aria-selected="false">Тарифы</button>
         <button class="admin-tab" type="button" role="tab" data-tab="backup" aria-selected="false">Копия</button>
       </div>
-      <section class="admin-panel" data-panel="payment">
+      <section class="admin-panel" data-panel="stats">
+        <h2>Обзор</h2>
+        <p class="muted">Действующие подключения — ключи, которые ещё не истекли и включены. Нагрузка — занятые места на панелях. Посещаемость — открытия страниц сайта.</p>
+        <div id="stats"></div>
+      </section>
+      <section class="admin-panel" data-panel="payment" hidden>
         <p class="muted">Панель, оплата и цены сохраняются здесь и начинают работать сразу. Почта администратора по-прежнему задаётся в ADMIN_EMAIL. Callback URL в кабинете платёжной системы: адрес этого сайта по HTTPS с путём /api/platega/callback.</p>
         <h2>Оплата</h2>
         <form id="payment-form" class="card settings-card"></form>
@@ -771,7 +795,7 @@
   </template>
 
   <template id="tpl-denied">
-    <div class="wrap section"><div class="card"><h1>Нет доступа</h1><p class="muted">Эта почта не указана в ADMIN_EMAIL. Добавьте её в .env и перезапустите сайт.</p></div></div>
+    <div class="wrap section auth-page"><div class="card"><h1>Нет доступа</h1><p class="muted">Эта почта не указана в ADMIN_EMAIL. Добавьте её в .env и перезапустите сайт.</p></div></div>
   </template>
 
   <template id="tpl-setup">
@@ -1230,15 +1254,91 @@
       return form;
     }
 
+    function statCard(value, label) {
+      const card = el("div", "stat");
+      card.append(el("b", "", String(value)), el("span", "", label));
+      return card;
+    }
+
+    function loadStats() {
+      const box = document.getElementById("stats");
+      if (!box || box.dataset.loading === "1") return;
+      box.dataset.loading = "1";
+      box.replaceChildren(el("p", "muted", "Считаем…"));
+      api("/api/admin/stats").then(({ response, data }) => {
+        box.dataset.loading = "";
+        if (!response.ok) { box.replaceChildren(el("p", "error", data.error || "Не удалось посчитать")); return; }
+        const grid = el("div", "stats");
+        const cards = [
+          [data.keys.active, "Действующие ключи"],
+          [data.keys.expired, "Истёкшие ключи"],
+          [data.keys.disabled, "Выключенные ключи"],
+          [data.users.total, "Пользователи"],
+          [data.users.today, "Новые сегодня"],
+          [data.users.week, "Новые за 7 дней"],
+          [data.orders.pending, "Счета без оплаты"],
+          [data.orders.paidWeek, "Оплаты за 7 дней"],
+          [data.visits.today, "Визиты сегодня"],
+          [data.visits.uniqueToday, "Посетители сегодня"],
+          [data.visits.week, "Визиты за 7 дней"],
+          [data.loginsToday, "Входы сегодня"],
+        ];
+        cards.forEach(([value, label]) => grid.append(statCard(value, label)));
+        const money = el("p", "muted");
+        money.textContent = `Оплачено сегодня ${rub(data.orders.revenueToday)}, за 7 дней ${rub(data.orders.revenueWeek)}.`;
+        const panels = el("div", "stat-block");
+        panels.append(el("h2", "", "Нагрузка панелей"));
+        if (!data.panels.length) panels.append(el("p", "muted", "Панели ещё не добавлены."));
+        data.panels.forEach((panel) => {
+          const row = el("div", "visit-row");
+          const max = Math.max(1, Number(panel.max) || 1);
+          const used = Number(panel.used) || 0;
+          row.append(el("span", "", panel.title), document.createElement("span"));
+          const bar = row.children[1];
+          bar.className = "meter wide";
+          const fill = document.createElement("span");
+          fill.style.width = `${Math.min(100, Math.round((used / max) * 100))}%`;
+          bar.append(fill);
+          row.append(el("span", "", `${used} из ${panel.max}${panel.enabled ? "" : ", выкл."}`));
+          panels.append(row);
+        });
+        const visits = el("div", "stat-block");
+        visits.append(el("h2", "", "Посещаемость"));
+        const peak = Math.max(1, ...data.visits.days.map((day) => day.views));
+        data.visits.days.forEach((day) => {
+          const row = el("div", "visit-row");
+          row.append(el("span", "", day.day.slice(5)), document.createElement("span"));
+          const track = row.children[1];
+          track.className = "meter wide";
+          const fill = document.createElement("span");
+          fill.style.width = `${Math.max(day.views ? 4 : 0, Math.round((day.views / peak) * 100))}%`;
+          track.append(fill);
+          row.append(el("span", "", `${day.views} / ${day.unique}`));
+          visits.append(row);
+        });
+        if (data.visits.pages.length) {
+          visits.append(el("p", "muted", data.visits.pages.map((page) => `${page.path} — ${page.views}`).join(" · ")));
+        }
+        const activity = el("div", "stat-block");
+        activity.append(el("h2", "", "Активность"));
+        if (!data.activity.length) activity.append(el("p", "muted", "Событий пока нет."));
+        data.activity.forEach((item) => activity.append(el("div", "activity-line", item.text)));
+        box.replaceChildren(grid, money, panels, visits, activity);
+      }).catch(() => {
+        box.dataset.loading = "";
+        box.replaceChildren(el("p", "error", "Не удалось посчитать"));
+      });
+    }
+
     async function showAdmin(me) {
       if (!me.email) { location.href = "/login?next=/admin"; return; }
       const { response, data } = await api("/api/admin");
       if (response.status === 401) { location.href = "/login?next=/admin"; return; }
       if (!response.ok) { mount("tpl-denied"); return; }
       mount("tpl-admin");
-      const adminTabs = ["payment", "panels", "bills", "plans", "backup"];
+      const adminTabs = ["stats", "payment", "panels", "bills", "plans", "backup"];
       const showAdminTab = (name, updateHash) => {
-        const tab = adminTabs.includes(name) ? name : "payment";
+        const tab = adminTabs.includes(name) ? name : "stats";
         document.querySelectorAll(".admin-tab").forEach((button) => {
           button.setAttribute("aria-selected", button.dataset.tab === tab ? "true" : "false");
         });
@@ -1246,6 +1346,7 @@
           panel.hidden = panel.dataset.panel !== tab;
         });
         if (updateHash && location.hash !== `#${tab}`) history.replaceState(null, "", `#${tab}`);
+        if (tab === "stats") loadStats();
       };
       document.querySelectorAll(".admin-tab").forEach((button) => {
         button.onclick = () => showAdminTab(button.dataset.tab, true);

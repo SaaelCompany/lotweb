@@ -184,6 +184,17 @@ const SCHEMA = [
     key text primary key,
     value text not null
   )`,
+  `create table if not exists page_hits (
+    day text not null,
+    path text not null,
+    views integer not null default 0,
+    primary key (day, path)
+  )`,
+  `create table if not exists visitors (
+    day text not null,
+    visitor text not null,
+    primary key (day, visitor)
+  )`,
 ];
 
 function env(name) {
@@ -2280,7 +2291,100 @@ function keyJson(key) {
   };
 }
 
-function sendPage(res) {
+function dayStamp(date = new Date()) {
+  return date.toISOString().slice(0, 10);
+}
+
+function visitPath(path) {
+  if (path === "/" || path === "") return "/";
+  if (path.startsWith("/pay/")) return "/pay";
+  if (["/login", "/cabinet", "/admin", "/privacy", "/terms", "/setup"].includes(path)) return path;
+  return "прочее";
+}
+
+async function recordVisit(req, path) {
+  const day = dayStamp();
+  const visitor = sha(`${clientIp(req)}|${String(req.headers["user-agent"] || "").slice(0, 120)}|${day}`).slice(0, 24);
+  await sql(
+    "insert into page_hits (day, path, views) values ($1, $2, 1) on conflict (day, path) do update set views = views + 1",
+    [day, visitPath(path)],
+  );
+  await sql("insert into visitors (day, visitor) values ($1, $2) on conflict (day, visitor) do nothing", [day, visitor]);
+}
+
+function recentDays(count) {
+  const days = [];
+  for (let offset = count - 1; offset >= 0; offset -= 1) days.push(dayStamp(new Date(Date.now() - offset * DAY)));
+  return days;
+}
+
+async function countOf(text, params = []) {
+  return Number((await sql(text, params))[0]?.count || 0);
+}
+
+async function adminStats() {
+  const days = recentDays(14);
+  const today = days[days.length - 1];
+  const weekStart = days[days.length - 7];
+  const active = await countOf("select count(*) as count from vpn_keys where demo = 0 and enabled = 1 and expires_at > lot_now()");
+  const expired = await countOf("select count(*) as count from vpn_keys where demo = 0 and expires_at <= lot_now()");
+  const disabled = await countOf("select count(*) as count from vpn_keys where demo = 0 and enabled = 0");
+  const users = await countOf("select count(*) as count from users");
+  const usersToday = await countOf("select count(*) as count from users where created_at >= $1", [today]);
+  const usersWeek = await countOf("select count(*) as count from users where created_at >= $1", [weekStart]);
+  const pending = await countOf("select count(*) as count from orders where status = 'pending'");
+  const paidToday = await countOf("select count(*) as count from orders where status = 'paid' and paid_at >= $1", [today]);
+  const paidWeek = await countOf("select count(*) as count from orders where status = 'paid' and paid_at >= $1", [weekStart]);
+  const revenueToday = await countOf("select coalesce(sum(amount_rub), 0) as count from orders where status = 'paid' and paid_at >= $1", [today]);
+  const revenueWeek = await countOf("select coalesce(sum(amount_rub), 0) as count from orders where status = 'paid' and paid_at >= $1", [weekStart]);
+  const loginsToday = await countOf("select count(*) as count from sessions where created_at >= $1", [today]);
+  const settings = existsSync(settingsFile) ? loadSettings() : emptySettings();
+  const counts = await panelCounts();
+  const unassigned = counts.get("") || 0;
+  const panels = settings.panels.slice().sort((a, b) => a.sort - b.sort).map((panel, index) => ({
+    title: panel.title,
+    used: (counts.get(panel.id) || 0) + (index === 0 ? unassigned : 0),
+    max: panel.maxClients,
+    enabled: panel.enabled,
+  }));
+  const hitRows = await sql("select day, sum(views) as views from page_hits where day >= $1 group by day", [days[0]]);
+  const uniqueRows = await sql("select day, count(*) as count from visitors where day >= $1 group by day", [days[0]]);
+  const hits = new Map(hitRows.map((row) => [row.day, Number(row.views)]));
+  const uniques = new Map(uniqueRows.map((row) => [row.day, Number(row.count)]));
+  const pages = await sql("select path, sum(views) as views from page_hits where day >= $1 group by path order by views desc limit 8", [weekStart]);
+  const joinedUsers = await sql("select email, created_at as at from users order by created_at desc limit 6");
+  const joinedOrders = await sql(
+    "select users.email, orders.status, orders.amount_rub, orders.kind, coalesce(orders.paid_at, orders.created_at) as at from orders join users on users.id = orders.user_id order by at desc limit 6",
+  );
+  const joinedLogins = await sql(
+    "select users.email, sessions.created_at as at from sessions join users on users.id = sessions.user_id order by sessions.created_at desc limit 6",
+  );
+  const activity = [
+    ...joinedUsers.map((row) => ({ at: row.at, text: `Новый пользователь ${row.email}` })),
+    ...joinedOrders.map((row) => ({ at: row.at, text: `${row.status === "paid" ? "Оплачен" : "Открыт"} счёт ${row.email}, ${row.amount_rub} ₽` })),
+    ...joinedLogins.map((row) => ({ at: row.at, text: `Вход ${row.email}` })),
+  ].sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 10);
+  return {
+    keys: { active, expired, disabled },
+    users: { total: users, today: usersToday, week: usersWeek },
+    orders: { pending, paidToday, paidWeek, revenueToday, revenueWeek },
+    loginsToday,
+    panels,
+    visits: {
+      today: hits.get(today) || 0,
+      week: days.slice(-7).reduce((sum, day) => sum + (hits.get(day) || 0), 0),
+      uniqueToday: uniques.get(today) || 0,
+      uniqueWeek: days.slice(-7).reduce((sum, day) => sum + (uniques.get(day) || 0), 0),
+      days: days.map((day) => ({ day, views: hits.get(day) || 0, unique: uniques.get(day) || 0 })),
+      pages: pages.map((row) => ({ path: row.path, views: Number(row.views) })),
+    },
+    activity,
+  };
+}
+
+function sendPage(req, res) {
+  const path = new URL(req.url || "/", "http://localhost").pathname;
+  if (path !== "/favicon.ico" && !/\.[a-z0-9]{2,5}$/i.test(path)) recordVisit(req, path).catch(() => {});
   send(res, 200, readFileSync(join(root, "page.html")), { "content-type": "text/html; charset=utf-8" });
 }
 
@@ -2370,6 +2474,11 @@ async function handle(req, res) {
       keys: (await listKeys(user.id)).map(keyJson),
       pending: pending.map((order) => ({ invId: order.inv_id, amountRub: order.amount_rub, planTitle: order.plan_title, lastError: order.last_error || "" })),
     });
+  }
+  if (req.method === "GET" && path === "/api/admin/stats") {
+    if (!user) return json(res, { error: "Войдите по почте" }, 401);
+    if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);
+    return json(res, await adminStats());
   }
   if (req.method === "GET" && path === "/api/admin") {
     if (!user) return json(res, { error: "Войдите по почте" }, 401);
@@ -2518,7 +2627,7 @@ async function handle(req, res) {
     send(res, 200, png, { "content-type": "image/png" });
     return;
   }
-  if (req.method === "GET" && !path.startsWith("/api/")) return sendPage(res);
+  if (req.method === "GET" && !path.startsWith("/api/")) return sendPage(req, res);
   send(res, 404, "not found", { "content-type": "text/plain; charset=utf-8" });
 }
 
