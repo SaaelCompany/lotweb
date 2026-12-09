@@ -602,14 +602,6 @@
       transition: color .15s ease;
     }
     .site-footer a:hover { color: #fff; }
-    .approv {
-      grid-column: 1 / -1;
-      margin: 24px 0 0;
-      padding-top: 20px;
-      border-top: 1px solid rgba(255,255,255,.08);
-      color: #64748b;
-      font-size: 13px;
-    }
 
     /* ---------- Responsive ---------- */
     @media (max-width: 960px) {
@@ -649,7 +641,6 @@
     <div><h2>Документы</h2><p><a href="/privacy">Политика конфиденциальности</a></p><p><a href="/terms">Пользовательское соглашение</a></p><p><a href="/setup">Как подключить Happ и Incy</a></p><p><a href="/#tariffs">Цены и тарифы</a></p></div>
     <div><h2>Поддержка</h2><p>Telegram: <a href="https://t.me/serkazvp" rel="noopener noreferrer">@serkazvp</a></p><p>Это личный аккаунт поддержки, не группа.</p></div>
     <div><h2>Кабинет</h2><p><a href="/login">Войти по почте</a></p><p><a href="/cabinet">Мои ключи</a></p><p>Если деньги списались, откройте кабинет с той же почты.</p></div>
-    <p class="approv">approv</p>
   </div></footer>
 
   <template id="tpl-home">
@@ -664,7 +655,7 @@
       <p class="ready">Готово! После оплаты ваш VPN-ключ появится в личном кабинете. Как добавить его в приложение — в <a href="/setup">инструкции для Happ и Incy</a>.</p>
       <div class="hero-actions"><a class="btn" href="#tariffs">Выбрать срок подписки</a><a class="ghost" id="cabinet-link" href="/login">Открыть личный кабинет</a></div>
       <p class="notice" id="notice" hidden></p>
-      <section id="tariffs"><h2>Цены и тарифы</h2><p class="muted">Выберите подходящий период. Один платёж не больше 10 000 ₽.</p><div class="tariffs" id="tariff-list"></div></section>
+      <section id="tariffs"><h2>Цены и тарифы</h2><p class="muted">Выберите подходящий период.</p><div class="tariffs" id="tariff-list"></div></section>
       <h2>Что важно знать?</h2>
       <div class="know">
         <article class="step-card"><h3>До 4 устройств</h3><p class="muted">Одну подписку можно использовать одновременно на 4 устройствах.</p></article>
@@ -874,7 +865,7 @@
         </ol>
         <h2>7. Платежи и возвраты</h2>
         <ol>
-          <li>Оплата производится по цене и описанию тарифа, которые показаны на сайте до платежа. Один платёж не превышает 10 000 ₽. В платёж передаётся почта покупателя.</li>
+          <li>Оплата производится по цене и описанию тарифа, которые показаны на сайте до платежа. В платёж передаётся почта покупателя.</li>
           <li>После фактической выдачи ключа возврат не производится: цифровая услуга считается оказанной.</li>
           <li>Возврат возможен, если услуга не оказана по технической вине Сервиса и доступ фактически не предоставлен.</li>
           <li>Для рассмотрения возврата Пользователь обращается в поддержку в течение 24 часов с момента оплаты.</li>
@@ -1149,7 +1140,7 @@
         field("id", "Код", plan.id, (input) => { if (!create) input.readOnly = true; else { input.required = true; input.placeholder = "m12"; } }),
         field("title", "Название", plan.title, (input) => { input.required = true; }),
         field("days", "Дней", plan.days, (input) => { input.type = "number"; input.min = "1"; input.required = true; }),
-        field("priceRub", "Цена, ₽, до 10 000", plan.priceRub, (input) => { input.type = "number"; input.min = "1"; input.max = "10000"; input.required = true; }),
+        field("priceRub", "Цена, ₽", plan.priceRub, (input) => { input.type = "number"; input.min = "1"; input.required = true; }),
         field("trafficGb", "ГБ, 0 = без лимита", plan.trafficGb, (input) => { input.type = "number"; input.min = "0"; input.required = true; }),
         field("sort", "Порядок", plan.sort, (input) => { input.type = "number"; input.min = "0"; input.required = true; }),
       );
