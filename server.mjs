@@ -36,7 +36,7 @@ if (process.argv[2] === "setup") {
       file,
       `# Этот файл лежит рядом с server.mjs и в git не попадает.
 PORT=3000
-# Публичный адрес без порта. Пустая строка — install.sh возьмёт IP сервера и домен nip.io.
+# Домен без порта. Пустая строка — сайт откроется по http://IP на порту 80.
 SITE_HOST=
 # DATABASE_URL=postgres://lot:password@127.0.0.1:5432/lot
 

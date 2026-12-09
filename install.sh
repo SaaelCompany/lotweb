@@ -16,16 +16,19 @@ env_value() {
   printf '%s' "$line" | tr -d '[:space:]'
 }
 
-site_host() {
-  local host ip
+domain_host() {
+  local host
   host="$(env_value SITE_HOST)"
-  if [[ "$host" =~ ^[A-Za-z0-9.-]+$ ]]; then
-    printf '%s' "$host"
-    return 0
-  fi
+  [[ "$host" =~ ^[A-Za-z0-9.-]+$ ]] || return 1
+  [[ "$host" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && return 1
+  printf '%s' "$host"
+}
+
+public_ip() {
+  local ip
   ip="$(curl -4 -fsS --max-time 8 https://api.ipify.org || true)"
   if [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    printf '%s.nip.io' "$ip"
+    printf '%s' "$ip"
     return 0
   fi
   return 1
@@ -69,29 +72,42 @@ EOF
 }
 
 setup_https() {
-  local host
-  if ! host="$(site_host)"; then
-    echo "Публичный адрес не определился. Сайт останется на порту из PORT."
-    return 1
-  fi
   install_caddy
   mkdir -p /etc/caddy
-  cat >/etc/caddy/Caddyfile <<EOF
+  local host ip
+  if host="$(domain_host)"; then
+    cat >/etc/caddy/Caddyfile <<EOF
 ${host} {
 	reverse_proxy 127.0.0.1:3000
 }
 EOF
-  echo "Обновляю Caddy для https://${host}"
+    echo "Обновляю Caddy для https://${host}"
+  else
+    cat >/etc/caddy/Caddyfile <<EOF
+:80 {
+	reverse_proxy 127.0.0.1:3000
+}
+EOF
+    echo "Домена нет: сайт будет открываться по http://IP на порту 80"
+  fi
   systemctl enable caddy
   # reload без --no-block может ждать сертификат и не возвращать управление. Панель 3x-ui при этом не останавливаем.
   if ! timeout 20 systemctl reload --no-block caddy 2>/dev/null; then
-    timeout 25 systemctl restart caddy || echo "Caddy не поднялся за 25 секунд. Сайт на 443 может не открыться, панель 3x-ui этот шаг не трогает."
+    timeout 25 systemctl restart caddy || echo "Caddy не поднялся за 25 секунд. Сайт может не открыться, панель 3x-ui этот шаг не трогает."
   fi
   if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
     ufw allow 80/tcp
-    ufw allow 443/tcp
+    if [[ -n "${host:-}" ]]; then
+      ufw allow 443/tcp
+    fi
   fi
-  echo "Сайт открывается по адресу https://${host}"
+  if [[ -n "${host:-}" ]]; then
+    echo "Сайт открывается по адресу https://${host}"
+  elif ip="$(public_ip)"; then
+    echo "Сайт открывается по адресу http://${ip}"
+  else
+    echo "Сайт открывается по адресу http://IP-сервера"
+  fi
 }
 
 if [[ "${1:-}" == "start" ]]; then
