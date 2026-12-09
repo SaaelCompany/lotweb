@@ -2,7 +2,8 @@ import http from "node:http";
 import https from "node:https";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
@@ -679,6 +680,119 @@ async function importPostgres() {
   } finally {
     await client.end();
   }
+}
+
+const backupLimit = 32 * 1024 * 1024;
+const backupTables = ["users", "plans", "vpn_keys", "orders", "sessions", "shop_meta", "order_inv"];
+
+function readBodyBuffer(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(Object.assign(new Error("too large"), { status: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+function backupCounts(file) {
+  const size = statSync(file).size;
+  if (size === 0 || size > backupLimit) throw Object.assign(new Error("Файл копии пустой или больше 32 МБ"), { status: 400 });
+  const header = readFileSync(file).subarray(0, 16);
+  if (size < 16 || header.toString("utf8", 0, 15) !== "SQLite format 3") throw Object.assign(new Error("Это не файл базы SQLite"), { status: 400 });
+  let db;
+  try {
+    db = new DatabaseSync(file, { readOnly: true });
+  } catch {
+    throw Object.assign(new Error("Файл базы не открывается"), { status: 400 });
+  }
+  try {
+    const integrity = db.prepare("pragma integrity_check").get();
+    if (integrity?.integrity_check !== "ok") throw Object.assign(new Error("Файл базы повреждён"), { status: 400 });
+    const names = new Set(db.prepare("select name from sqlite_master where type = 'table'").all().map((row) => row.name));
+    if (backupTables.some((table) => !names.has(table))) throw Object.assign(new Error("В файле нет таблиц магазина"), { status: 400 });
+    const count = (table) => Number(db.prepare(`select count(*) as count from ${table}`).get().count);
+    return { users: count("users"), keys: count("vpn_keys"), orders: count("orders"), plans: count("plans") };
+  } finally {
+    db.close();
+  }
+}
+
+async function createBackup() {
+  return enqueueSqlite(() => {
+    const dest = join(tmpdir(), `lotweb-${randomBytes(8).toString("hex")}.db`);
+    try {
+      state.sqlite.exec(`vacuum into '${dest.replaceAll("'", "''")}'`);
+      return readFileSync(dest);
+    } finally {
+      if (existsSync(dest)) unlinkSync(dest);
+    }
+  });
+}
+
+async function restoreBackup(bytes) {
+  if (!Buffer.isBuffer(bytes) || bytes.length < 16 || bytes.length > backupLimit) {
+    return { error: "Файл копии пустой или больше 32 МБ", status: 400 };
+  }
+  const incoming = join(tmpdir(), `lotweb-restore-${randomBytes(8).toString("hex")}.db`);
+  writeFileSync(incoming, bytes, { mode: 0o600 });
+  let counts;
+  try {
+    counts = backupCounts(incoming);
+  } catch (error) {
+    if (existsSync(incoming)) unlinkSync(incoming);
+    return { error: error instanceof Error ? error.message : "Файл копии не подошёл", status: error.status || 400 };
+  }
+  const previous = `${sqliteFile}.previous`;
+  try {
+    await enqueueSqlite(() => {
+      try { state.sqlite?.close(); } catch { /* The file is replaced below. */ }
+      state.sqlite = null;
+      if (existsSync(sqliteFile)) copyFileSync(sqliteFile, previous);
+      copyFileSync(incoming, sqliteFile);
+      chmodSync(sqliteFile, 0o600);
+      try {
+        openSqlite();
+      } catch (error) {
+        if (existsSync(previous)) copyFileSync(previous, sqliteFile);
+        openSqlite();
+        throw error;
+      } finally {
+        if (existsSync(previous)) unlinkSync(previous);
+      }
+    });
+  } finally {
+    if (existsSync(incoming)) unlinkSync(incoming);
+  }
+  return { ok: true, ...counts };
+}
+
+async function keepAdminSession(req, user) {
+  const token = readCookies(req)[SESSION] || "";
+  if (!token || !user?.email) return;
+  const hash = sha(token);
+  const existing = await sql("select id from sessions where token_hash = $1", [hash]);
+  if (existing[0]) return;
+  const owners = await sql("select id from users where email = $1", [user.email]);
+  let userId = owners[0]?.id;
+  if (!userId) {
+    userId = nid();
+    await sql("insert into users (id, email) values ($1, $2)", [userId, user.email]);
+  }
+  await sql("insert into sessions (id, user_id, token_hash, expires_at) values ($1,$2,$3,$4)", [
+    nid(),
+    userId,
+    hash,
+    new Date(Date.now() + 30 * DAY).toISOString(),
+  ]);
 }
 
 async function ensureCatalog(query) {
@@ -2234,6 +2348,25 @@ async function handle(req, res) {
     }
   }
 
+  if (req.method === "GET" && path === "/api/admin/backup") {
+    if (!user) return json(res, { error: "Войдите по почте" }, 401);
+    if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);
+    const file = await createBackup();
+    const day = new Date().toISOString().slice(0, 10);
+    return send(res, 200, file, {
+      "content-type": "application/octet-stream",
+      "content-disposition": `attachment; filename="lotweb-${day}.db"`,
+    });
+  }
+  if (req.method === "POST" && path === "/api/admin/restore") {
+    if (!user) return json(res, { error: "Войдите по почте" }, 401);
+    if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);
+    const bytes = await readBodyBuffer(req, backupLimit);
+    const restored = await restoreBackup(bytes);
+    if (restored.error) return json(res, { error: restored.error }, restored.status);
+    await keepAdminSession(req, user);
+    return json(res, { ok: true, users: restored.users, keys: restored.keys, orders: restored.orders, plans: restored.plans });
+  }
   if (req.method === "POST" && path === "/api/admin/orders/clear") {
     if (!user) return json(res, { error: "Войдите по почте" }, 401);
     if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);

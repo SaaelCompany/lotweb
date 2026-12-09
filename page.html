@@ -458,6 +458,7 @@
       margin-bottom: 8px;
     }
     .key-head h3 { font-size: 17px; }
+    .backup-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
     .pill {
       border-radius: 999px;
       padding: 4px 10px;
@@ -713,6 +714,14 @@
   <template id="tpl-admin">
     <div class="wrap section"><p class="kicker">Админ</p><h1>Настройки магазина</h1>
       <p class="muted">Панель, оплата и цены сохраняются здесь и начинают работать сразу. Почта администратора по-прежнему задаётся в ADMIN_EMAIL. Callback URL в кабинете платёжной системы: адрес этого сайта по HTTPS с путём /api/platega/callback.</p>
+      <h2>Резервная копия</h2>
+      <p class="muted">Файл хранит пользователей, ключи, счета и тарифы. Панели и оплата в него не входят: они остаются на этой странице. Восстановление заменяет текущую базу содержимым файла.</p>
+      <p class="backup-actions">
+        <button id="backup-download" class="btn" type="button">Скачать копию</button>
+        <button id="backup-restore" class="ghost" type="button">Восстановить из файла</button>
+        <input id="backup-file" type="file" accept=".db,.sqlite,application/octet-stream" hidden>
+      </p>
+      <p id="backup-note" class="muted"></p>
       <h2>Оплата</h2>
       <form id="payment-form" class="card settings-card"></form>
       <h2>Панели 3x-ui</h2>
@@ -1177,6 +1186,38 @@
       if (response.status === 401) { location.href = "/login?next=/admin"; return; }
       if (!response.ok) { mount("tpl-denied"); return; }
       mount("tpl-admin");
+      const backupNote = document.getElementById("backup-note");
+      document.getElementById("backup-download").onclick = async () => {
+        backupNote.textContent = "";
+        const response = await fetch("/api/admin/backup");
+        if (!response.ok) {
+          const failed = await response.json().catch(() => ({}));
+          backupNote.textContent = failed.error || "Не удалось скачать копию";
+          return;
+        }
+        const blob = await response.blob();
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = `lotweb-${new Date().toISOString().slice(0, 10)}.db`;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(link.href);
+        backupNote.textContent = "Копия скачана.";
+      };
+      document.getElementById("backup-restore").onclick = () => document.getElementById("backup-file").click();
+      document.getElementById("backup-file").onchange = async (event) => {
+        const file = event.target.files && event.target.files[0];
+        event.target.value = "";
+        if (!file) return;
+        if (!window.confirm("Заменить текущую базу этим файлом? Пользователи, ключи, счета и тарифы станут такими, как в копии.")) return;
+        backupNote.textContent = "";
+        const response = await fetch("/api/admin/restore", { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file });
+        const restored = await response.json().catch(() => ({}));
+        if (!response.ok) { backupNote.textContent = restored.error || "Не удалось восстановить"; return; }
+        backupNote.textContent = `База восстановлена: пользователей ${restored.users}, ключей ${restored.keys}, счетов ${restored.orders}.`;
+        location.reload();
+      };
       document.getElementById("clear-bills").onclick = async () => {
         if (!window.confirm("Удалить все счета из админки? Ключи и тарифы останутся.")) return;
         const result = await api("/api/admin/orders/clear", { method: "POST" });
