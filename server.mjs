@@ -509,8 +509,8 @@ async function subscriptionRoot() {
   const bucket = panelMemoryBucket();
   const cached = bucket.subRoot;
   if (cached && cached.until > Date.now()) return cached.value;
-  const explicit = subscriptionBase();
-  const value = subscriptionFromSettings(await panelSettings(), explicit) || explicit;
+  const typed = panelState().subBaseUrl;
+  const value = typed || subscriptionFromSettings(await panelSettings(), subscriptionBase()) || subscriptionBase();
   bucket.subRoot = { until: Date.now() + (value ? 60_000 : 15_000), value };
   return value;
 }
