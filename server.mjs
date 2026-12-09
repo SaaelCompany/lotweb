@@ -239,6 +239,23 @@ function normalizeSettings(raw) {
   return base;
 }
 
+function panelBaseUrl(value) {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  try {
+    const url = new URL(text);
+    let path = url.pathname.replace(/\/+$/, "");
+    path = path.replace(/\/panel\/api(?:\/.*)?$/i, "");
+    path = path.replace(/\/(?:panel|xui)$/i, "");
+    url.pathname = path;
+    url.search = "";
+    url.hash = "";
+    return url.toString().replace(/\/$/, "");
+  } catch {
+    return text.replace(/\/$/, "");
+  }
+}
+
 function normalizePanel(raw) {
   if (!raw || typeof raw !== "object") return null;
   const id = String(raw.id || "").trim();
@@ -247,8 +264,8 @@ function normalizePanel(raw) {
   return {
     id,
     title: String(raw.title || "Сервер").trim().slice(0, 80) || "Сервер",
-    baseUrl: String(raw.baseUrl || "").trim().replace(/\/$/, ""),
-    apiToken: String(raw.apiToken || "").trim(),
+    baseUrl: panelBaseUrl(raw.baseUrl),
+    apiToken: String(raw.apiToken || "").trim().replace(/^Bearer\s+/i, ""),
     username: String(raw.username || "").trim(),
     password: String(raw.password || ""),
     inboundIds: String(raw.inboundIds || "").trim(),
@@ -455,11 +472,45 @@ function subscriptionLink(root, subId) {
   return safeHttp(`${String(root).replace(/\/$/, "")}/${encodeURIComponent(id)}`);
 }
 
+async function panelSettings() {
+  const bucket = panelMemoryBucket();
+  const cached = bucket.settings;
+  if (cached && cached.until > Date.now()) return cached.value;
+  let value = null;
+  try {
+    const result = await panel("/panel/api/setting/all", { method: "POST", body: "{}" });
+    if (result.status === 200 && result.json?.success !== false && result.json.obj && typeof result.json.obj === "object") value = result.json.obj;
+  } catch {
+    value = null;
+  }
+  bucket.settings = { until: Date.now() + 60_000, value };
+  return value;
+}
+
+function subscriptionFromSettings(settings, fallback) {
+  if (!settings || settings.subEnable === false) return fallback;
+  const port = Number(settings.subPort);
+  const path = String(settings.subPath || "").trim();
+  const uri = String(settings.subURI || fallback || "").trim();
+  if (!uri) return fallback;
+  try {
+    const url = new URL(uri);
+    if (path.startsWith("/")) url.pathname = path;
+    if (Number.isInteger(port) && port > 0 && port !== 80 && port !== 443) url.port = String(port);
+    url.search = "";
+    url.hash = "";
+    return url.toString().replace(/\/$/, "");
+  } catch {
+    return fallback;
+  }
+}
+
 async function subscriptionRoot() {
   const bucket = panelMemoryBucket();
   const cached = bucket.subRoot;
   if (cached && cached.until > Date.now()) return cached.value;
-  const value = subscriptionBase();
+  const explicit = subscriptionBase();
+  const value = subscriptionFromSettings(await panelSettings(), explicit) || explicit;
   bucket.subRoot = { until: Date.now() + (value ? 60_000 : 15_000), value };
   return value;
 }
@@ -716,8 +767,9 @@ async function destroySession(req) {
 
 function assertOk(result, fallback) {
   if (result.status >= 200 && result.status < 300 && result.json?.success !== false) return;
-  const msg = typeof result.json?.msg === "string" ? result.json.msg.slice(0, 180) : "";
-  throw new Error(msg || fallback);
+  const msg = typeof result.json?.msg === "string" ? result.json.msg.replace(/\s+/g, " ").trim() : "";
+  if (msg) throw new Error(msg.slice(0, 180));
+  throw new Error(`${fallback}. Панель ответила HTTP ${result.status || 0}.`);
 }
 
 function safeHttp(value) {
@@ -842,7 +894,8 @@ async function findClient(email) {
   const bucket = panelMemoryBucket();
   if (!bucket.legacy) {
     const modern = await panel(`/panel/api/clients/get/${encodeURIComponent(email)}`);
-    if (modern.status === 404) bucket.legacy = true;
+    if (modern.status === 404 && !modern.json) bucket.legacy = true;
+    else if (modern.status === 404) return null;
     else if (modern.status === 200 && modern.json?.success === true && modern.json.obj) {
       const obj = modern.json.obj;
       const client = obj.client ?? obj;
@@ -870,10 +923,10 @@ async function legacyInbound() {
   const inboundId = inboundIds()[0];
   const result = await panel(`/panel/api/inbounds/get/${inboundId}`);
   let value = null;
-  if (result.status !== 404 && result.json?.success === true && typeof result.json.obj?.settings === "string") {
+  if (result.status !== 404 && result.json?.success === true && result.json.obj?.settings != null) {
     try {
-      const settings = JSON.parse(result.json.obj.settings);
-      value = { inboundId, clients: Array.isArray(settings.clients) ? settings.clients : [] };
+      const settings = typeof result.json.obj.settings === "string" ? JSON.parse(result.json.obj.settings) : result.json.obj.settings;
+      value = settings && typeof settings === "object" ? { inboundId, clients: Array.isArray(settings.clients) ? settings.clients : [] } : null;
     } catch {
       value = null;
     }
@@ -929,6 +982,16 @@ async function freshClientEmail(userEmail) {
   throw new Error("Не удалось подобрать свободное имя ключа по этой почте");
 }
 
+async function firstShareLink(email) {
+  try {
+    const result = await panel(`/panel/api/clients/links/${encodeURIComponent(email)}`);
+    const list = Array.isArray(result.json?.obj) ? result.json.obj : [];
+    return list.find((item) => isShareLink(item)) || "";
+  } catch {
+    return "";
+  }
+}
+
 async function issueClient(input) {
   const existing = await findClient(input.email);
   if (existing) {
@@ -950,7 +1013,7 @@ async function issueClient(input) {
     ...(flow ? { flow } : {}),
   };
   const bucket = panelMemoryBucket();
-  if (!bucket.legacy) {
+  if (!bucket.legacyAdd) {
     const modern = await panel("/panel/api/clients/add", {
       method: "POST",
       body: JSON.stringify({ client: payload, inboundIds: inboundIds() }),
@@ -960,9 +1023,10 @@ async function issueClient(input) {
       dropPanelCache();
       const created = await findClient(input.email);
       if (!created) throw new Error("Панель не вернула созданный ключ");
+      if (!created.shareLink) created.shareLink = await firstShareLink(input.email);
       return created;
     }
-    bucket.legacy = true;
+    bucket.legacyAdd = true;
   }
   const legacy = await panel("/panel/api/inbounds/addClient", {
     method: "POST",
@@ -976,6 +1040,7 @@ async function issueClient(input) {
   dropPanelCache();
   const created = await findClient(input.email);
   if (!created) throw new Error("Панель не вернула созданный ключ");
+  if (!created.shareLink) created.shareLink = await firstShareLink(input.email);
   return created;
 }
 
@@ -1386,7 +1451,7 @@ async function syncKey(key, wantedName) {
     const enabled = client.enable !== false;
     const expiresAt = unlimited ? key.expires_at : new Date(client.expiresAtMs).toISOString();
     const subscription = client.subscriptionUrl || key.subscription_url;
-    const share = client.shareLink || "";
+    const share = client.shareLink || key.share_link || "";
     await sql(
       `update vpn_keys set expires_at = $2, subscription_url = $3, share_link = $4, sub_id = $5, client_uuid = $6,
        enabled = $7, inbound_id = $8, label = $9 where id = $1`,
