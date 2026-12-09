@@ -1,7 +1,8 @@
 import http from "node:http";
 import https from "node:https";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
@@ -144,6 +145,7 @@ const SCHEMA = [
     created_at timestamptz not null default now()
   )`,
   `alter table vpn_keys add column if not exists enabled boolean not null default true`,
+  `alter table vpn_keys add column if not exists panel_id text not null default ''`,
   `create index if not exists vpn_keys_user_idx on vpn_keys (user_id)`,
   `create sequence if not exists order_inv_seq start with 1000`,
   `create table if not exists orders (
@@ -185,35 +187,215 @@ function env(name) {
   return process.env[name]?.trim() ?? "";
 }
 
+const panelStore = new AsyncLocalStorage();
+const settingsFile = join(root, "data", "shop.json");
+const paymentMethods = [2, 3, 11, 12, 13, 14];
+let settingsCache = { mtime: -1, data: null };
+
+function emptySettings() {
+  return { payment: { merchantId: "", secret: "", method: "2", apiBase: "" }, panels: [] };
+}
+
+function envSettings() {
+  const panels = [];
+  if (env("XUI_BASE_URL")) {
+    panels.push({
+      id: "main",
+      title: "Основная",
+      baseUrl: env("XUI_BASE_URL"),
+      apiToken: env("XUI_API_TOKEN"),
+      username: env("XUI_USERNAME"),
+      password: env("XUI_PASSWORD"),
+      inboundIds: env("XUI_INBOUND_ID"),
+      subBaseUrl: env("XUI_SUB_BASE_URL"),
+      insecureTls: env("XUI_INSECURE_TLS") === "1",
+      flow: process.env.XUI_FLOW === undefined ? "xtls-rprx-vision" : process.env.XUI_FLOW.trim(),
+      maxClients: 100,
+      enabled: true,
+      sort: 1,
+    });
+  }
+  return {
+    payment: {
+      merchantId: env("PLATEGA_MERCHANT_ID"),
+      secret: env("PLATEGA_SECRET"),
+      method: env("PLATEGA_PAYMENT_METHOD") || "2",
+      apiBase: env("PLATEGA_API_BASE"),
+    },
+    panels,
+  };
+}
+
+function normalizeSettings(raw) {
+  const base = emptySettings();
+  const payment = raw?.payment && typeof raw.payment === "object" ? raw.payment : {};
+  base.payment = {
+    merchantId: String(payment.merchantId || "").trim(),
+    secret: String(payment.secret || "").trim(),
+    method: String(payment.method || "2").trim(),
+    apiBase: String(payment.apiBase || "").trim(),
+  };
+  base.panels = Array.isArray(raw?.panels) ? raw.panels.map(normalizePanel).filter(Boolean) : [];
+  return base;
+}
+
+function normalizePanel(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const id = String(raw.id || "").trim();
+  if (!id) return null;
+  const maxClients = Number(raw.maxClients);
+  return {
+    id,
+    title: String(raw.title || "Сервер").trim().slice(0, 80) || "Сервер",
+    baseUrl: String(raw.baseUrl || "").trim().replace(/\/$/, ""),
+    apiToken: String(raw.apiToken || "").trim(),
+    username: String(raw.username || "").trim(),
+    password: String(raw.password || ""),
+    inboundIds: String(raw.inboundIds || "").trim(),
+    subBaseUrl: String(raw.subBaseUrl || "").trim().replace(/\/$/, ""),
+    insecureTls: raw.insecureTls === true,
+    flow: String(raw.flow ?? "xtls-rprx-vision").trim(),
+    maxClients: Number.isInteger(maxClients) && maxClients > 0 ? maxClients : 100,
+    enabled: raw.enabled !== false,
+    sort: Number.isInteger(Number(raw.sort)) ? Number(raw.sort) : 0,
+  };
+}
+
+function loadSettings() {
+  try {
+    const stamp = statSync(settingsFile).mtimeMs;
+    if (settingsCache.data && settingsCache.mtime === stamp) return settingsCache.data;
+    const data = normalizeSettings(JSON.parse(readFileSync(settingsFile, "utf8")));
+    settingsCache = { mtime: stamp, data };
+    return data;
+  } catch {
+    const seeded = envSettings();
+    if (seeded.panels.length || seeded.payment.merchantId || seeded.payment.secret) {
+      saveSettings(seeded);
+      return loadSettings();
+    }
+    return seeded;
+  }
+}
+
+function saveSettings(data) {
+  const next = normalizeSettings(data);
+  mkdirSync(dirname(settingsFile), { recursive: true, mode: 0o700 });
+  writeFileSync(settingsFile, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+  chmodSync(settingsFile, 0o600);
+  settingsCache = { mtime: statSync(settingsFile).mtimeMs, data: next };
+  return next;
+}
+
+function paymentConfig() {
+  if (existsSync(settingsFile)) return loadSettings().payment;
+  return envSettings().payment;
+}
+
+function savedPanels() {
+  return loadSettings().panels.slice().sort((a, b) => a.sort - b.sort || a.title.localeCompare(b.title, "ru"));
+}
+
+function panelReady(panel) {
+  return Boolean(panel && panel.enabled && panel.baseUrl && (panel.apiToken || (panel.username && panel.password)) && parseInboundIds(panel.inboundIds).length && panel.maxClients > 0);
+}
+
+function readyPanels() {
+  const saved = savedPanels().filter(panelReady);
+  if (saved.length || existsSync(settingsFile)) return saved;
+  return envSettings().panels.filter(panelReady);
+}
+
+function defaultPanel() {
+  return readyPanels()[0] || null;
+}
+
+function runOnPanel(panel, fn) {
+  return panelStore.run(panel, fn);
+}
+
+function panelState() {
+  const active = panelStore.getStore();
+  if (active) return describePanel(active);
+  const fallback = defaultPanel();
+  if (fallback) return describePanel(fallback);
+  if (existsSync(settingsFile)) return describePanel({ id: "", baseUrl: "", inboundIds: "", flow: "xtls-rprx-vision" });
+  return describePanel({
+    id: "env",
+    baseUrl: env("XUI_BASE_URL"),
+    apiToken: env("XUI_API_TOKEN"),
+    username: env("XUI_USERNAME"),
+    password: env("XUI_PASSWORD"),
+    inboundIds: env("XUI_INBOUND_ID"),
+    subBaseUrl: env("XUI_SUB_BASE_URL"),
+    insecureTls: env("XUI_INSECURE_TLS") === "1",
+    flow: process.env.XUI_FLOW === undefined ? "xtls-rprx-vision" : process.env.XUI_FLOW.trim(),
+  });
+}
+
+function describePanel(panel) {
+  return {
+    id: panel.id || "",
+    baseUrl: String(panel.baseUrl || "").replace(/\/$/, ""),
+    token: String(panel.apiToken || "").trim(),
+    username: String(panel.username || "").trim(),
+    password: String(panel.password || ""),
+    inboundIds: parseInboundIds(panel.inboundIds),
+    subBaseUrl: String(panel.subBaseUrl || "").replace(/\/$/, ""),
+    insecure: panel.insecureTls === true,
+    flow: panel.flow === "none" ? "" : String(panel.flow ?? "xtls-rprx-vision").trim(),
+  };
+}
+
+function parseInboundIds(value) {
+  return String(value || "").split(",").map((part) => Number(part.trim())).filter((item) => Number.isInteger(item) && item > 0);
+}
+
+function panelMemoryBucket() {
+  const id = panelState().id || "env";
+  panelMemory.__lotByPanel ??= {};
+  panelMemory.__lotByPanel[id] ??= {};
+  return panelMemory.__lotByPanel[id];
+}
+
 function plategaConfigured() {
-  return Boolean(env("PLATEGA_MERCHANT_ID") && env("PLATEGA_SECRET"));
+  const payment = paymentConfig();
+  return Boolean(payment.merchantId && payment.secret);
 }
 
 function plategaMethod() {
-  const value = Number(env("PLATEGA_PAYMENT_METHOD") || "2");
-  return [2, 3, 11, 12, 13, 14].includes(value) ? value : 2;
+  const value = Number(paymentConfig().method || "2");
+  return paymentMethods.includes(value) ? value : 2;
 }
 
 function plategaEndpoint() {
-  const fallback = "https://app.platega.io/transaction/process";
-  const base = env("PLATEGA_API_BASE");
+  const fallback = "https://api.payplatform.cc/transaction/process";
+  const base = paymentConfig().apiBase;
+
   if (!base) return fallback;
+
   try {
     const url = new URL(base);
-    if (url.protocol === "http:" && url.hostname === "127.0.0.1") return `${url.origin}/transaction/process`;
-    if (url.protocol === "https:" && /(^|\.)platega\.io$/.test(url.hostname)) return `${url.origin}/transaction/process`;
+
+    if (
+      url.protocol === "https:" &&
+      url.hostname === "api.payplatform.cc"
+    ) {
+      return `${url.origin}/transaction/process`;
+    }
   } catch {
     return fallback;
   }
+
   return fallback;
 }
 
 function inboundIds() {
-  return env("XUI_INBOUND_ID").split(",").map((part) => Number(part.trim())).filter((value) => Number.isInteger(value) && value > 0);
+  return panelState().inboundIds;
 }
 
 function xuiConfigured() {
-  return Boolean(env("XUI_BASE_URL") && (env("XUI_API_TOKEN") || (env("XUI_USERNAME") && env("XUI_PASSWORD"))) && inboundIds().length);
+  return readyPanels().length > 0;
 }
 
 function mailConfigured() {
@@ -233,16 +415,13 @@ function liveCheckout() {
 }
 
 function xuiFlow() {
-  if (process.env.XUI_FLOW === undefined) return "xtls-rprx-vision";
-  if (process.env.XUI_FLOW === "none") return "";
-  return process.env.XUI_FLOW.trim();
+  return panelState().flow;
 }
 
 function subscriptionBase() {
-  const explicit = env("XUI_SUB_BASE_URL").replace(/\/$/, "");
-  if (explicit) return explicit;
-  const panel = env("XUI_BASE_URL").replace(/\/$/, "");
-  return panel ? `${panel}/sub` : "";
+  const state = panelState();
+  if (state.subBaseUrl) return state.subBaseUrl;
+  return state.baseUrl ? `${state.baseUrl}/sub` : "";
 }
 
 function cleanSubPath(value) {
@@ -254,7 +433,7 @@ function cleanSubPath(value) {
 
 function panelSecretPath() {
   try {
-    const part = new URL(env("XUI_BASE_URL")).pathname.split("/").filter(Boolean)[0] || "";
+    const part = new URL(panelState().baseUrl).pathname.split("/").filter(Boolean)[0] || "";
     if (!part || part === "panel" || part === "sub" || part === "json") return "";
     return `/${part}`;
   } catch {
@@ -277,25 +456,11 @@ function subscriptionLink(root, subId) {
 }
 
 async function subscriptionRoot() {
-  const cached = panelMemory.__lotSubRoot;
+  const bucket = panelMemoryBucket();
+  const cached = bucket.subRoot;
   if (cached && cached.until > Date.now()) return cached.value;
-  const explicit = env("XUI_SUB_BASE_URL").replace(/\/$/, "");
-  const panelBase = env("XUI_BASE_URL").replace(/\/$/, "");
-  const path = chosenSubPath(null);
-  let value = "";
-  if (!value && path) {
-    let explicitUrl = null;
-    try { if (explicit) explicitUrl = new URL(explicit); } catch { explicitUrl = null; }
-    let panelUrl = null;
-    try { if (panelBase) panelUrl = new URL(panelBase); } catch { panelUrl = null; }
-    const host = explicitUrl?.hostname || panelUrl?.hostname || "";
-    const scheme = (explicitUrl?.protocol || panelUrl?.protocol || "https:").replace(":", "");
-    const port = Number(explicitUrl?.port) || 0;
-    const portBit = port && !((scheme === "https" && port === 443) || (scheme === "http" && port === 80)) ? `:${port}` : "";
-    if (host) value = `${scheme}://${host}${portBit}${path}`;
-  }
-  if (!value) value = explicit || (panelBase ? `${panelBase}/sub` : "");
-  panelMemory.__lotSubRoot = { until: Date.now() + (value ? 60_000 : 15_000), value };
+  const value = subscriptionBase();
+  bucket.subRoot = { until: Date.now() + (value ? 60_000 : 15_000), value };
   return value;
 }
 
@@ -571,7 +736,7 @@ function isShareLink(value) {
 }
 
 function panelFetch(url, init = {}) {
-  if (env("XUI_INSECURE_TLS") !== "1" || !url.startsWith("https:")) return fetch(url, init);
+  if (!panelState().insecure || !url.startsWith("https:")) return fetch(url, init);
   return new Promise((resolve, reject) => {
     const target = new URL(url);
     const headers = {};
@@ -604,11 +769,12 @@ function panelFetch(url, init = {}) {
 }
 
 async function panel(path, init, retry = true) {
-  const base = env("XUI_BASE_URL").replace(/\/$/, "");
+  const state = panelState();
+  const base = state.baseUrl;
   const headers = new Headers(init?.headers);
   headers.set("accept", "application/json");
   if (init?.body && !headers.has("content-type")) headers.set("content-type", "application/json");
-  const token = env("XUI_API_TOKEN");
+  const token = state.token;
   if (token) headers.set("authorization", `Bearer ${token}`);
   else headers.set("cookie", await panelCookie());
   const controller = new AbortController();
@@ -616,7 +782,7 @@ async function panel(path, init, retry = true) {
   try {
     const response = await panelFetch(`${base}${path}`, { ...init, headers, cache: "no-store", redirect: "manual", signal: controller.signal });
     if ((response.status === 401 || response.status === 403 || response.status === 302) && retry && !token) {
-      panelMemory.__lotXuiCookie = undefined;
+      panelMemoryBucket().cookie = undefined;
       return panel(path, init, false);
     }
     const text = await response.text();
@@ -627,26 +793,28 @@ async function panel(path, init, retry = true) {
     return { status: response.status, json };
   } catch (error) {
     const code = error?.cause?.code || error?.name || "сеть";
-    throw new Error(`Нет связи с панелью 3x-ui (${code}). Если сертификат самоподписанный, добавьте XUI_INSECURE_TLS=1.`);
+    throw new Error(`Нет связи с панелью 3x-ui (${code}). Если сертификат самоподписанный, включите это в карточке панели.`);
   } finally {
     clearTimeout(timer);
   }
 }
 
 async function panelCookie() {
-  const cached = panelMemory.__lotXuiCookie;
+  const bucket = panelMemoryBucket();
+  const cached = bucket.cookie;
   if (cached && cached.until > Date.now()) return cached.value;
-  const response = await panelFetch(`${env("XUI_BASE_URL").replace(/\/$/, "")}/login`, {
+  const state = panelState();
+  const response = await panelFetch(`${state.baseUrl}/login`, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json" },
-    body: JSON.stringify({ username: process.env.XUI_USERNAME, password: process.env.XUI_PASSWORD }),
+    body: JSON.stringify({ username: state.username, password: state.password }),
     cache: "no-store",
     redirect: "manual",
   });
   const pieces = typeof response.headers.getSetCookie === "function" ? response.headers.getSetCookie() : [];
   const value = pieces.map((cookie) => cookie.split(";")[0]).filter(Boolean).join("; ");
   if (!value || response.status >= 400) throw new Error("Панель 3x-ui не приняла вход");
-  panelMemory.__lotXuiCookie = { value, until: Date.now() + 20 * 60 * 1000 };
+  bucket.cookie = { value, until: Date.now() + 20 * 60 * 1000 };
   return value;
 }
 
@@ -670,10 +838,11 @@ function present(client, email, inboundId, panelApi, shareLink, subRoot) {
 }
 
 async function findClient(email) {
-  if (!xuiConfigured()) throw new Error("Панель 3x-ui не подключена");
-  if (!panelMemory.__lotXuiLegacy) {
+  if (!panelState().baseUrl) throw new Error("Панель 3x-ui не подключена");
+  const bucket = panelMemoryBucket();
+  if (!bucket.legacy) {
     const modern = await panel(`/panel/api/clients/get/${encodeURIComponent(email)}`);
-    if (modern.status === 404) panelMemory.__lotXuiLegacy = true;
+    if (modern.status === 404) bucket.legacy = true;
     else if (modern.status === 200 && modern.json?.success === true && modern.json.obj) {
       const obj = modern.json.obj;
       const client = obj.client ?? obj;
@@ -691,11 +860,12 @@ async function findClient(email) {
 }
 
 function dropPanelCache() {
-  delete panelMemory.__lotXuiInboundCache;
+  delete panelMemoryBucket().inbound;
 }
 
 async function legacyInbound() {
-  const cached = panelMemory.__lotXuiInboundCache;
+  const bucket = panelMemoryBucket();
+  const cached = bucket.inbound;
   if (cached && cached.until > Date.now()) return cached.value;
   const inboundId = inboundIds()[0];
   const result = await panel(`/panel/api/inbounds/get/${inboundId}`);
@@ -708,7 +878,7 @@ async function legacyInbound() {
       value = null;
     }
   }
-  panelMemory.__lotXuiInboundCache = { until: Date.now() + 4000, value };
+  bucket.inbound = { until: Date.now() + 4000, value };
   return value;
 }
 
@@ -753,7 +923,7 @@ async function freshClientEmail(userEmail) {
   for (let index = 1; index <= 40; index += 1) {
     const name = panelName(userEmail, index);
     if (taken.has(name)) continue;
-    if (xuiConfigured() && (await findClient(name))) continue;
+    if (panelState().baseUrl && (await findClient(name))) continue;
     return name;
   }
   throw new Error("Не удалось подобрать свободное имя ключа по этой почте");
@@ -779,7 +949,8 @@ async function issueClient(input) {
     comment: input.comment,
     ...(flow ? { flow } : {}),
   };
-  if (!panelMemory.__lotXuiLegacy) {
+  const bucket = panelMemoryBucket();
+  if (!bucket.legacy) {
     const modern = await panel("/panel/api/clients/add", {
       method: "POST",
       body: JSON.stringify({ client: payload, inboundIds: inboundIds() }),
@@ -791,7 +962,7 @@ async function issueClient(input) {
       if (!created) throw new Error("Панель не вернула созданный ключ");
       return created;
     }
-    panelMemory.__lotXuiLegacy = true;
+    bucket.legacy = true;
   }
   const legacy = await panel("/panel/api/inbounds/addClient", {
     method: "POST",
@@ -861,7 +1032,8 @@ async function updateClient(current, overrides) {
     enable: current.enable !== false,
     ...overrides,
   });
-  if (current.panelApi === "clients" && !panelMemory.__lotXuiLegacy) {
+  const bucket = panelMemoryBucket();
+  if (current.panelApi === "clients" && !bucket.legacy) {
     const modern = await panel(`/panel/api/clients/update/${encodeURIComponent(current.email)}`, {
       method: "POST",
       body: JSON.stringify(next),
@@ -871,7 +1043,7 @@ async function updateClient(current, overrides) {
       dropPanelCache();
       return (await findClient(next.email)) ?? present({ ...current.raw, ...next }, next.email, current.inboundId, current.panelApi, current.shareLink, await subscriptionRoot());
     }
-    panelMemory.__lotXuiLegacy = true;
+    bucket.legacy = true;
   }
   const legacy = await panel(`/panel/api/inbounds/updateClient/${encodeURIComponent(current.uuid)}`, {
     method: "POST",
@@ -983,10 +1155,146 @@ async function savePlan(input) {
   return { ok: true };
 }
 
+function publicPanel(panel, users) {
+  return {
+    id: panel.id,
+    title: panel.title,
+    baseUrl: panel.baseUrl,
+    apiTokenSet: Boolean(panel.apiToken),
+    username: panel.username,
+    passwordSet: Boolean(panel.password),
+    inboundIds: panel.inboundIds,
+    subBaseUrl: panel.subBaseUrl,
+    insecureTls: panel.insecureTls,
+    flow: panel.flow,
+    maxClients: panel.maxClients,
+    enabled: panel.enabled,
+    sort: panel.sort,
+    users,
+  };
+}
+
+async function adminSettingsView() {
+  const settings = existsSync(settingsFile) ? loadSettings() : envSettings();
+  const counts = await panelCounts();
+  const unassigned = counts.get("") || 0;
+  const panels = settings.panels.slice().sort((a, b) => a.sort - b.sort || a.title.localeCompare(b.title, "ru"));
+  const home = Math.max(0, panels.findIndex((panel) => panelReady(panel)));
+  return {
+    payment: {
+      merchantId: settings.payment.merchantId,
+      secretSet: Boolean(settings.payment.secret),
+      method: Number(settings.payment.method) || 2,
+      apiBase: settings.payment.apiBase,
+    },
+    panels: panels.map((panel, index) => publicPanel(panel, (counts.get(panel.id) || 0) + (index === home ? unassigned : 0))),
+  };
+}
+
+function savePayment(input) {
+  const current = loadSettings();
+  const merchantId = String(input.merchantId || "").trim();
+  const secret = String(input.secret || "").trim() || current.payment.secret;
+  const method = String(input.method ?? current.payment.method ?? "2").trim();
+  const apiBase = String(input.apiBase || "").trim();
+  if (merchantId && (merchantId.length < 8 || merchantId.length > 80)) return { error: "Проверьте идентификатор магазина", status: 400 };
+  if (secret && secret.length < 8) return { error: "Секрет слишком короткий", status: 400 };
+  if (!paymentMethods.includes(Number(method))) return { error: "Неизвестный способ оплаты", status: 400 };
+  if (apiBase) {
+    try {
+      const url = new URL(apiBase);
+      if (url.protocol !== "https:") return { error: "Адрес API должен начинаться с https://", status: 400 };
+    } catch {
+      return { error: "Адрес API указан неверно", status: 400 };
+    }
+  }
+  saveSettings({ ...current, payment: { merchantId, secret, method, apiBase } });
+  return { ok: true };
+}
+
+function panelFromInput(input, existing) {
+  const baseUrl = String(input.baseUrl || "").trim();
+  let parsed;
+  try { parsed = new URL(baseUrl); } catch { return { error: "Адрес панели указан неверно", status: 400 }; }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return { error: "Адрес панели должен начинаться с http:// или https://", status: 400 };
+  const inboundIds = parseInboundIds(input.inboundIds);
+  if (!inboundIds.length) return { error: "Укажите номер входящего подключения", status: 400 };
+  const maxClients = Number(input.maxClients);
+  if (!Number.isInteger(maxClients) || maxClients < 1 || maxClients > 100000) return { error: "Лимит пользователей от 1 до 100000", status: 400 };
+  const apiToken = String(input.apiToken || "").trim() || existing?.apiToken || "";
+  const password = input.password ? String(input.password) : (existing?.password || "");
+  const username = String(input.username || "").trim();
+  if (!apiToken && !(username && password)) return { error: "Нужен токен панели или логин с паролем", status: 400 };
+  const subBaseUrl = String(input.subBaseUrl || "").trim();
+  if (subBaseUrl) {
+    try {
+      const url = new URL(subBaseUrl);
+      if (url.protocol !== "https:" && url.protocol !== "http:") return { error: "Адрес подписки указан неверно", status: 400 };
+    } catch {
+      return { error: "Адрес подписки указан неверно", status: 400 };
+    }
+  }
+  const sort = Number(input.sort ?? existing?.sort ?? 0);
+  if (!Number.isInteger(sort) || sort < 0 || sort > 10000) return { error: "Порядок от 0 до 10000", status: 400 };
+  return {
+    panel: normalizePanel({
+      id: existing?.id || String(input.id || "").trim() || nid(),
+      title: String(input.title || "").trim() || "Сервер",
+      baseUrl,
+      apiToken,
+      username,
+      password,
+      inboundIds: inboundIds.join(","),
+      subBaseUrl,
+      insecureTls: input.insecureTls === true || input.insecureTls === "true",
+      flow: String(input.flow || existing?.flow || "xtls-rprx-vision").trim() || "xtls-rprx-vision",
+      maxClients,
+      enabled: input.enabled !== false && input.enabled !== "false" && input.enabled !== 0,
+      sort,
+    }),
+  };
+}
+
+function savePanel(input) {
+  const current = loadSettings();
+  const id = String(input.id || "").trim();
+  const existing = id ? current.panels.find((item) => item.id === id) : null;
+  if (id && !existing) return { error: "Панель не найдена", status: 404 };
+  const built = panelFromInput(input, existing);
+  if (built.error) return built;
+  const panels = existing ? current.panels.map((item) => item.id === existing.id ? built.panel : item) : [...current.panels, built.panel];
+  saveSettings({ ...current, panels });
+  return { ok: true };
+}
+
+function deletePanel(id) {
+  const current = loadSettings();
+  if (!current.panels.some((item) => item.id === id)) return { error: "Панель не найдена", status: 404 };
+  saveSettings({ ...current, panels: current.panels.filter((item) => item.id !== id) });
+  return { ok: true };
+}
+
+async function testPanel(input) {
+  const current = existsSync(settingsFile) ? loadSettings() : envSettings();
+  const existing = current.panels.find((item) => item.id === input.id);
+  const built = panelFromInput({ ...input, enabled: true, maxClients: input.maxClients || existing?.maxClients || 100 }, existing);
+  if (built.error) return built;
+  try {
+    const result = await runOnPanel(built.panel, () => panel("/panel/api/inbounds/list"));
+    if (result.status >= 200 && result.status < 300 && result.json?.success !== false) {
+      const count = Array.isArray(result.json?.obj) ? result.json.obj.length : 0;
+      return { ok: true, message: count ? `Панель отвечает. Входящих подключений: ${count}.` : "Панель отвечает." };
+    }
+    return { error: "Панель не приняла запрос. Проверьте адрес, токен и номер входящего.", status: 502 };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Нет связи с панелью", status: 502 };
+  }
+}
+
 async function listKeys(userId) {
   const rows = await sql(
     `select id, label, expires_at, subscription_url, share_link, demo, traffic_gb, created_at,
-            client_email, client_uuid, sub_id, panel_api, inbound_id, enabled
+            client_email, client_uuid, sub_id, panel_api, panel_id, inbound_id, enabled
      from vpn_keys where user_id = $1 order by created_at`,
     [userId],
   );
@@ -1010,9 +1318,50 @@ function storedView(key, stale = false) {
   return { ...key, status: stale ? "stale" : status, active: status === "active", unlimited: false };
 }
 
+async function panelCounts() {
+  const rows = await sql("select coalesce(panel_id, '') as panel_id, count(*)::text as count from vpn_keys where demo = false group by panel_id");
+  return new Map(rows.map((row) => [row.panel_id || "", Number(row.count)]));
+}
+
+async function choosePanel() {
+  const panels = readyPanels();
+  if (!panels.length) return null;
+  const counts = await panelCounts();
+  const unassigned = counts.get("") || 0;
+  const open = panels.map((panel, index) => {
+    const used = (counts.get(panel.id) || 0) + (index === 0 ? unassigned : 0);
+    return { panel, used, load: used / panel.maxClients };
+  }).filter((item) => item.used < item.panel.maxClients);
+  open.sort((a, b) => a.load - b.load || a.panel.sort - b.panel.sort);
+  return open[0]?.panel || null;
+}
+
+async function resolvePanelForKey(key) {
+  const panels = readyPanels();
+  const known = panels.find((item) => item.id === key?.panel_id);
+  if (known) return known;
+  if (key?.client_email && key.panel_api !== "demo") {
+    for (const item of panels) {
+      const found = await runOnPanel(item, async () => {
+        try { return await findClient(key.client_email); } catch { return null; }
+      });
+      if (found) {
+        if (key.id) await sql("update vpn_keys set panel_id = $2 where id = $1 and panel_id = ''", [key.id, item.id]);
+        return item;
+      }
+    }
+  }
+  return panels[0] || null;
+}
+
 async function syncKey(key, wantedName) {
   if (!key) return null;
   if (key.demo || key.panel_api === "demo" || !xuiConfigured()) return storedView(key);
+  if (!panelStore.getStore()) {
+    const panel = await resolvePanelForKey(key);
+    if (!panel) return storedView(key, true);
+    return runOnPanel(panel, () => syncKey(key, wantedName));
+  }
   try {
     let client = await findClient(key.client_email);
     if (!client) return { ...key, status: "missing", active: false, unlimited: false };
@@ -1073,6 +1422,8 @@ async function createOrder({ userId, planId, kind, keyId }) {
     const keys = await sql("select id from vpn_keys where id = $1 and user_id = $2", [keyId, userId]);
     if (!keys[0]) return { error: "Этот ключ вам не принадлежит", status: 404 };
     savedKey = keys[0].id;
+  } else if (xuiConfigured() && !(await choosePanel())) {
+    return { error: "Свободных мест на серверах нет. Напишите в поддержку.", status: 503 };
   }
   const pending = await sql(
     "select count(*)::text as count from orders where user_id = $1 and status = 'pending' and created_at > now() - interval '1 day'",
@@ -1111,7 +1462,16 @@ async function getOrderById(orderId) {
 function plategaRedirect(value) {
   try {
     const url = new URL(String(value || ""));
-    if (url.protocol !== "https:" || !/(^|\.)platega\.io$/.test(url.hostname)) return "";
+
+    if (
+      url.protocol !== "https:" ||
+      !url.hostname ||
+      url.username ||
+      url.password
+    ) {
+      return "";
+    }
+
     return url.toString();
   } catch {
     return "";
@@ -1129,8 +1489,8 @@ async function startPlatega(order, user, origin) {
     headers: {
       "content-type": "application/json",
       accept: "application/json",
-      "X-MerchantId": env("PLATEGA_MERCHANT_ID"),
-      "X-Secret": env("PLATEGA_SECRET"),
+      "X-MerchantId": paymentConfig().merchantId,
+      "X-Secret": paymentConfig().secret,
     },
     body: JSON.stringify({
       paymentMethod: plategaMethod(),
@@ -1143,16 +1503,38 @@ async function startPlatega(order, user, origin) {
       metadata: { user_email: email, userId: user.id },
     }),
   });
-  const data = await response.json().catch(() => null);
-  const redirect = plategaRedirect(data?.redirect);
-  if (!response.ok || !redirect) return { error: "Platega не открыла оплату. Проверьте магазин и способ оплаты.", status: 502 };
+const responseText = await response.text();
+
+let data = null;
+try {
+  data = responseText ? JSON.parse(responseText) : null;
+} catch {
+  data = null;
+}
+
+const redirect = plategaRedirect(data?.redirect);
+
+if (!response.ok || !redirect) {
+  console.error("[Platega] Ошибка создания платежа:", {
+    httpStatus: response.status,
+    statusText: response.statusText,
+    message: data?.message || data?.error || null,
+    traceId: data?.traceId || data?.traceID || null,
+    responseBody: responseText.slice(0, 1000),
+  });
+
+  return {
+    error: `Не удалось создать платёж в Platega (HTTP ${response.status}). Подробности в логах сервера.`,
+    status: 502,
+  };
+}
   await sql("update orders set platega_id = $2 where id = $1", [order.id, String(data.transactionId || "").slice(0, 80)]);
   return { redirect };
 }
 
 async function loadKey(id, userId) {
   const rows = await sql(
-    `select id, label, expires_at, subscription_url, share_link, traffic_gb, client_email, client_uuid, sub_id, panel_api, inbound_id, demo, enabled, created_at
+    `select id, label, expires_at, subscription_url, share_link, traffic_gb, client_email, client_uuid, sub_id, panel_api, panel_id, inbound_id, demo, enabled, created_at
      from vpn_keys where id = $1 and user_id = $2`,
     [id, userId],
   );
@@ -1206,7 +1588,7 @@ async function fulfillDemo(orderId, userId) {
   if (!found) return { error: "Счёт не найден", status: 404 };
   if (found.order.status === "paid") return { ok: true };
   if (!xuiConfigured()) {
-    return { error: "Панель 3x-ui не подключена. В .env нужны отдельные строки XUI_BASE_URL, XUI_API_TOKEN и XUI_INBOUND_ID. Для самоподписанного сертификата добавьте XUI_INSECURE_TLS=1 и перезапустите сайт.", status: 503 };
+    return { error: "Панель 3x-ui не подключена. Добавьте её в админке: адрес, токен и номер входящего.", status: 503 };
   }
   if (found.order.demo) await sql("update orders set demo = false where id = $1 and status = 'pending'", [found.order.id]);
   try {
@@ -1323,7 +1705,8 @@ async function applyClaimed(invId, demo) {
       if (status[0]?.status === "paid") return "";
       await query(
         `update vpn_keys set expires_at = $2, traffic_gb = $3, subscription_url = $4, share_link = $5, demo = $6,
-         panel_api = $7, client_uuid = $8, sub_id = $9, inbound_id = $10 where id = $1`,
+         panel_api = $7, client_uuid = $8, sub_id = $9, inbound_id = $10,
+         panel_id = case when $11 <> '' then $11 else panel_id end where id = $1`,
         [
           stored.id,
           new Date(issued.expiresAtMs).toISOString(),
@@ -1335,6 +1718,7 @@ async function applyClaimed(invId, demo) {
           issued.uuid || stored.client_uuid,
           issued.subId || stored.sub_id,
           issued.inboundId ?? null,
+          issued.shopPanelId || "",
         ],
       );
       await query("update orders set status = 'paid', key_id = $2, paid_at = now(), last_error = null where id = $1", [order.id, stored.id]);
@@ -1344,16 +1728,22 @@ async function applyClaimed(invId, demo) {
     return { email, label: stored.label, expires: formatDate(new Date(issued.expiresAtMs)), subscriptionUrl: issued.subscriptionUrl, renewed: true, demo };
   }
   const target = await rememberExpiry(order, 0, plan.days);
-  const clientEmail = await freshClientEmail(ownerEmail);
+  const panel = demo ? null : await choosePanel();
+  if (!demo && !panel) throw new Error("Свободных мест на серверах нет. Напишите в поддержку.");
   const issued = demo
-    ? demoIssue(clientEmail, target)
-    : await issueClient({
-        email: clientEmail,
-        subId: randomBytes(8).toString("hex"),
-        uuid: randomUUID(),
-        expiryTime: target,
-        totalBytes: nextQuotaBytes(0, plan.trafficGb),
-        comment,
+    ? demoIssue(await freshClientEmail(ownerEmail), target)
+    : await runOnPanel(panel, async () => {
+        const clientEmail = await freshClientEmail(ownerEmail);
+        const created = await issueClient({
+          email: clientEmail,
+          subId: randomBytes(8).toString("hex"),
+          uuid: randomUUID(),
+          expiryTime: target,
+          totalBytes: nextQuotaBytes(0, plan.trafficGb),
+          comment,
+        });
+        created.shopPanelId = panel.id;
+        return created;
       });
   requireLink(issued.subscriptionUrl);
   const created = await transaction(async (query) => {
@@ -1363,8 +1753,8 @@ async function applyClaimed(invId, demo) {
     const keyId = nid();
     await query(
       `insert into vpn_keys
-        (id, user_id, label, client_email, client_uuid, sub_id, inbound_id, expires_at, traffic_gb, subscription_url, share_link, demo, panel_api)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+        (id, user_id, label, client_email, client_uuid, sub_id, inbound_id, expires_at, traffic_gb, subscription_url, share_link, demo, panel_api, panel_id)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
       [
         keyId,
         order.user_id,
@@ -1379,6 +1769,7 @@ async function applyClaimed(invId, demo) {
         issued.shareLink || "",
         demo,
         issued.panelApi,
+        issued.shopPanelId || "",
       ],
     );
     await query("update orders set status = 'paid', key_id = $2, paid_at = now(), last_error = null where id = $1", [order.id, keyId]);
@@ -1397,6 +1788,13 @@ async function applyClaimed(invId, demo) {
 }
 
 async function liveRenew(order, key, plan, comment) {
+  if (!panelStore.getStore()) {
+    const panel = await resolvePanelForKey(key);
+    if (!panel) throw new Error("Панель для этого ключа не найдена");
+    const issued = await runOnPanel(panel, () => liveRenew(order, key, plan, comment));
+    issued.shopPanelId = issued.shopPanelId || panel.id;
+    return issued;
+  }
   const peeked = key.panel_api === "demo" ? null : await findClient(key.client_email);
   if (!peeked && key.panel_api !== "demo") throw new Error("Ключ не найден в панели");
   const target = await rememberExpiry(order, peeked ? peeked.expiresAtMs : 0, plan.days);
@@ -1526,10 +1924,9 @@ function shopNotice() {
   if (liveCheckout()) return "";
   if (xuiConfigured()) return "Platega ещё не подключена, деньги не списываются. Демо-оплата создаёт настоящего клиента в панели 3x-ui.";
   const gaps = [];
-  if (!plategaConfigured()) gaps.push("в .env не заданы данные Platega");
-  if (!env("XUI_BASE_URL") || !(env("XUI_API_TOKEN") || (env("XUI_USERNAME") && env("XUI_PASSWORD")))) gaps.push("не задан адрес панели или токен");
-  if (!inboundIds().length) gaps.push("пустой XUI_INBOUND_ID");
-  return `Оплата пока учебная, деньги не уходят в Platega. ${gaps.join("; ")}. После правки .env выполните ./install.sh start.`;
+  if (!plategaConfigured()) gaps.push("В админке не задана платёжная система");
+  if (!readyPanels().length) gaps.push("Нет подключённой панели 3x-ui");
+  return `Оплата пока учебная, деньги не уходят в платёжную систему. ${gaps.join("; ")}. Настройки меняются в админке и начинают работать сразу.`;
 }
 
 function planJson(plan) {
@@ -1580,7 +1977,7 @@ async function handle(req, res) {
   }
   if (req.method === "POST" && path === "/api/platega/callback") {
     if (!plategaConfigured()) return send(res, 404, "shop is not configured", { "content-type": "text/plain; charset=utf-8" });
-    if (!headerEquals(req.headers["x-merchantid"], env("PLATEGA_MERCHANT_ID")) || !headerEquals(req.headers["x-secret"], env("PLATEGA_SECRET"))) {
+    if (!headerEquals(req.headers["x-merchantid"], paymentConfig().merchantId) || !headerEquals(req.headers["x-secret"], paymentConfig().secret)) {
       return send(res, 401, "unauthorized", { "content-type": "text/plain; charset=utf-8" });
     }
     let body = {};
@@ -1645,8 +2042,11 @@ async function handle(req, res) {
     if (!user) return json(res, { error: "Войдите по почте" }, 401);
     if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);
     const orders = await listRecentOrders();
+    const settings = await adminSettingsView();
     return json(res, {
       plans: (await listPlansAll()).map(planJson),
+      payment: settings.payment,
+      panels: settings.panels,
       orders: orders.map((order) => ({
         invId: order.inv_id,
         email: order.email,
@@ -1687,6 +2087,38 @@ async function handle(req, res) {
     const saved = await savePlan(body);
     if (saved.error) return json(res, { error: saved.error }, saved.status);
     return json(res, { ok: true });
+  }
+  if (req.method === "POST" && path === "/api/admin/payment") {
+    if (!user) return json(res, { error: "Войдите по почте" }, 401);
+    if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);
+    const body = JSON.parse((await readBody(req, 20000)) || "{}");
+    const saved = savePayment(body);
+    if (saved.error) return json(res, { error: saved.error }, saved.status);
+    return json(res, { ok: true });
+  }
+  if (req.method === "POST" && path === "/api/admin/panels") {
+    if (!user) return json(res, { error: "Войдите по почте" }, 401);
+    if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);
+    const body = JSON.parse((await readBody(req, 40000)) || "{}");
+    const saved = savePanel(body);
+    if (saved.error) return json(res, { error: saved.error }, saved.status);
+    return json(res, { ok: true });
+  }
+  if (req.method === "POST" && path === "/api/admin/panels/delete") {
+    if (!user) return json(res, { error: "Войдите по почте" }, 401);
+    if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);
+    const body = JSON.parse((await readBody(req)) || "{}");
+    const removed = deletePanel(String(body.id || ""));
+    if (removed.error) return json(res, { error: removed.error }, removed.status);
+    return json(res, { ok: true });
+  }
+  if (req.method === "POST" && path === "/api/admin/panels/test") {
+    if (!user) return json(res, { error: "Войдите по почте" }, 401);
+    if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);
+    const body = JSON.parse((await readBody(req, 40000)) || "{}");
+    const checked = await testPanel(body);
+    if (checked.error) return json(res, { error: checked.error }, checked.status);
+    return json(res, { ok: true, message: checked.message });
   }
   if (req.method === "POST" && path === "/api/orders") {
     if (!user) return json(res, { error: "Войдите по почте" }, 401);

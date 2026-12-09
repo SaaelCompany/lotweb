@@ -520,6 +520,11 @@
       box-shadow: var(--shadow-xs);
     }
     .admin-row .error { grid-column: 1 / -1; }
+    .settings-card { display:grid; gap:12px; margin:12px 0 28px; }
+    .settings-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+    .meter { height:8px; border-radius:99px; background:#e5e7eb; overflow:hidden; }
+    .meter span { display:block; height:100%; background:linear-gradient(135deg, #6366f1, #8b5cf6); }
+    .panel-count { font-weight:700; }
     .check { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
     .check input { width: auto; accent-color: var(--primary); }
 
@@ -612,7 +617,7 @@
       .site-footer .wrap {
         grid-template-columns: 1fr;
       }
-      .hero-intro .know { grid-template-columns: repeat(2, 1fr); }
+      .hero-intro .know, .settings-grid { grid-template-columns: 1fr; }
       .hero-intro h1 { font-size: 30px; }
       .price { font-size: 32px; }
       .user { display: none; }
@@ -715,8 +720,15 @@
   </template>
 
   <template id="tpl-admin">
-    <div class="wrap section"><p class="kicker">Админ</p><h1>Тарифы и счета</h1>
-      <p class="muted">Если деньги в Platega списались, а ключа нет, нажмите «Выдать ключ» у нужного счёта. Callback URL в кабинете Platega: адрес этого сайта по HTTPS с путём /api/platega/callback.</p>
+    <div class="wrap section"><p class="kicker">Админ</p><h1>Настройки магазина</h1>
+      <p class="muted">Панель, оплата и цены сохраняются здесь и начинают работать сразу. Почта администратора по-прежнему задаётся в ADMIN_EMAIL. Callback URL в кабинете платёжной системы: адрес этого сайта по HTTPS с путём /api/platega/callback.</p>
+      <h2>Оплата</h2>
+      <form id="payment-form" class="card settings-card"></form>
+      <h2>Панели 3x-ui</h2>
+      <p class="muted">Новый ключ создаётся на той панели, где больше свободных мест. Когда счётчик доходит до лимита, панель пропускается.</p>
+      <div id="panel-list"></div>
+      <h2>Новая панель</h2>
+      <form id="create-panel" class="card settings-card"></form>
       <div class="key-head"><h2>Последние счета</h2><button id="clear-bills" class="ghost" type="button">Очистить счета</button></div>
       <p class="muted">Кнопка удаляет только список счетов. Тарифы, ключи в кабинетах и клиенты в панели остаются.</p>
       <div class="orders" id="bills"></div>
@@ -1209,6 +1221,128 @@
       const list = document.getElementById("plan-list");
       (data.plans || []).forEach((plan) => list.append(planForm(plan, false)));
       planForm({ id: "", title: "", days: 30, priceRub: 150, trafficGb: 0, sort: 10, active: true }, true);
+      paymentForm(data.payment || {});
+      const panels = document.getElementById("panel-list");
+      (data.panels || []).forEach((panel) => panels.append(panelForm(panel, false)));
+      panelForm({ title: "", baseUrl: "", inboundIds: "", subBaseUrl: "", username: "", flow: "xtls-rprx-vision", maxClients: 100, sort: (data.panels || []).length + 1, enabled: true, insecureTls: false }, true);
+    }
+
+    function paymentForm(payment) {
+      const form = document.getElementById("payment-form");
+      const method = el("label", "", "Способ оплаты");
+      const select = document.createElement("select");
+      select.name = "method";
+      [["2", "СБП"], ["11", "Карты"], ["12", "Международные карты"], ["13", "Криптовалюта"], ["14", "SberPay"]].forEach(([value, title]) => {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = title;
+        option.selected = String(payment.method || 2) === value;
+        select.append(option);
+      });
+      method.append(select);
+      const grid = el("div", "settings-grid");
+      grid.append(
+        field("merchantId", "Идентификатор магазина", payment.merchantId || ""),
+        field("secret", payment.secretSet ? "Секрет задан, пустое поле его не меняет" : "Секрет", "", (input) => { input.type = "password"; input.autocomplete = "new-password"; }),
+        method,
+        field("apiBase", "Адрес API, если отличается", payment.apiBase || "", (input) => { input.placeholder = "https://api.payplatform.cc"; }),
+      );
+      const button = el("button", "btn", "Сохранить оплату");
+      button.type = "submit";
+      const err = el("p", "error");
+      form.append(grid, button, err);
+      form.onsubmit = async (event) => {
+        event.preventDefault();
+        err.textContent = "";
+        const body = Object.fromEntries(new FormData(form).entries());
+        const { response, data } = await api("/api/admin/payment", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+        if (!response.ok) { err.textContent = data.error || "Не сохранилось"; return; }
+        location.reload();
+      };
+    }
+
+    function panelForm(panel, create) {
+      const form = create ? document.getElementById("create-panel") : el("form", "card settings-card");
+      if (!create) {
+        const used = Number(panel.users) || 0;
+        const max = Number(panel.maxClients) || 1;
+        const head = el("div", "key-head");
+        head.append(el("h3", "", panel.title || "Сервер"), el("span", used >= max ? "pill warn" : "pill", `${used} из ${max}`));
+        const meter = el("div", "meter");
+        const bar = document.createElement("span");
+        bar.style.width = `${Math.min(100, Math.round((used / max) * 100))}%`;
+        meter.append(bar);
+        form.append(head, el("p", "panel-count", used >= max ? "Свободных мест нет, новые ключи на этот сервер не попадут." : `Свободно ${max - used}.`), meter);
+      }
+      const grid = el("div", "settings-grid");
+      grid.append(
+        field("title", "Название", panel.title || "", (input) => { input.required = true; input.placeholder = "Нидерланды"; }),
+        field("baseUrl", "Адрес панели", panel.baseUrl || "", (input) => { input.required = true; input.placeholder = "https://сервер:2053/secret"; }),
+        field("apiToken", panel.apiTokenSet ? "Токен задан, пустое поле его не меняет" : "Токен", "", (input) => { input.type = "password"; input.autocomplete = "new-password"; }),
+        field("username", "Логин, если нет токена", panel.username || ""),
+        field("password", panel.passwordSet ? "Пароль задан, пустое поле его не меняет" : "Пароль", "", (input) => { input.type = "password"; input.autocomplete = "new-password"; }),
+        field("inboundIds", "Номера входящих через запятую", panel.inboundIds || "", (input) => { input.required = true; input.placeholder = "1"; }),
+        field("subBaseUrl", "Адрес подписки", panel.subBaseUrl || "", (input) => { input.placeholder = "https://сервер:2096/secret"; }),
+        field("flow", "Flow", panel.flow || "xtls-rprx-vision"),
+        field("maxClients", "Лимит пользователей", panel.maxClients ?? 100, (input) => { input.type = "number"; input.min = "1"; input.required = true; }),
+        field("sort", "Порядок", panel.sort ?? 1, (input) => { input.type = "number"; input.min = "0"; input.required = true; }),
+      );
+      const enabled = el("label", "check", "Включена");
+      const enabledBox = document.createElement("input");
+      enabledBox.name = "enabled";
+      enabledBox.type = "checkbox";
+      enabledBox.checked = panel.enabled !== false;
+      enabled.prepend(enabledBox);
+      const insecure = el("label", "check", "Самоподписанный сертификат");
+      const insecureBox = document.createElement("input");
+      insecureBox.name = "insecureTls";
+      insecureBox.type = "checkbox";
+      insecureBox.checked = panel.insecureTls === true;
+      insecure.prepend(insecureBox);
+      const row = el("div", "row");
+      row.append(enabled, insecure);
+      const save = el("button", "btn", create ? "Добавить панель" : "Сохранить панель");
+      save.type = "submit";
+      const probe = el("button", "ghost", "Проверить связь");
+      probe.type = "button";
+      const err = el("p", "error");
+      const buttons = el("div", "row");
+      buttons.append(save, probe);
+      if (!create) {
+        const remove = el("button", "ghost", "Удалить");
+        remove.type = "button";
+        remove.onclick = async () => {
+          if (!window.confirm("Удалить эту панель из магазина? Клиенты в самой панели останутся.")) return;
+          const result = await api("/api/admin/panels/delete", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: panel.id }) });
+          if (!result.response.ok) { err.textContent = result.data.error || "Не удалось удалить"; return; }
+          location.reload();
+        };
+        buttons.append(remove);
+      }
+      form.append(grid, row, buttons, err);
+      const payload = () => {
+        const body = Object.fromEntries(new FormData(form).entries());
+        body.enabled = enabledBox.checked;
+        body.insecureTls = insecureBox.checked;
+        body.maxClients = Number(body.maxClients);
+        body.sort = Number(body.sort);
+        if (!create) body.id = panel.id;
+        return body;
+      };
+      probe.onclick = async () => {
+        err.textContent = "";
+        const result = await api("/api/admin/panels/test", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload()) });
+        err.className = result.response.ok ? "muted" : "error";
+        err.textContent = result.response.ok ? (result.data.message || "Панель отвечает.") : (result.data.error || "Нет связи");
+      };
+      form.onsubmit = async (event) => {
+        event.preventDefault();
+        err.textContent = "";
+        const { response, data } = await api("/api/admin/panels", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload()) });
+        if (!response.ok) { err.textContent = data.error || "Не сохранилось"; return; }
+        location.reload();
+      };
+      return form;
     }
 
     async function showPay(me, id) {
