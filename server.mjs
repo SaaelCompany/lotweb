@@ -1,7 +1,8 @@
 import http from "node:http";
 import https from "node:https";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { spawn } from "node:child_process";
+import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -420,6 +421,41 @@ function xuiConfigured() {
 
 function mailConfigured() {
   return Boolean(env("SMTP_HOST") && env("SMTP_FROM"));
+}
+
+function siteDomain() {
+  const host = env("SITE_HOST").toLowerCase();
+  if (!/^[a-z0-9.-]+$/.test(host) || host.includes("..") || /^\d+\.\d+\.\d+\.\d+$/.test(host)) return "";
+  return host;
+}
+
+function loginFrom() {
+  const domain = siteDomain();
+  return domain ? `LotVPN <noreply@${domain}>` : "";
+}
+
+function sendPhpMail({ to, subject, text, from }) {
+  return new Promise((resolve, reject) => {
+    const args = [];
+    if (process.env.LOTWEB_SENDMAIL_PATH) args.push("-d", `sendmail_path=${process.env.LOTWEB_SENDMAIL_PATH}`);
+    args.push(join(root, "mail", "send.php"));
+    const child = spawn("php", args, { stdio: ["pipe", "ignore", "pipe"] });
+    const timer = setTimeout(() => child.kill(), 15000);
+    let errorText = "";
+    child.stderr.on("data", (chunk) => {
+      errorText += chunk.toString();
+    });
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error(errorText.trim() || "mail failed"));
+    });
+    child.stdin.end(JSON.stringify({ to, subject, text, from }));
+  });
 }
 
 function adminEmails() {
@@ -843,7 +879,7 @@ function safeNext(value) {
   try {
     const url = new URL(value, "http://local");
     if (url.origin !== "http://local") return "/cabinet";
-    if (url.pathname === "/cabinet" || url.pathname.startsWith("/pay/")) return `${url.pathname}${url.search}`;
+    if (url.pathname === "/cabinet" || url.pathname === "/admin" || url.pathname.startsWith("/pay/")) return `${url.pathname}${url.search}`;
   } catch {
     return "/cabinet";
   }
@@ -906,8 +942,24 @@ async function sendMail(to, subject, text, html) {
 async function requestLogin({ emailRaw, next, ip }) {
   const email = normalizeEmail(emailRaw);
   if (!email) return { error: "Введите почту целиком, например name@mail.ru", status: 400 };
+  const from = loginFrom();
+  if (!from) return { error: "Письмо с кодом уходит с домена сайта. Укажите домен в SITE_HOST и перезапустите сайт.", status: 503 };
   if (await limited(email, ip)) return { error: "Слишком много попыток. Попробуйте через 15 минут.", status: 429 };
-  return openSession(email, next);
+  const code = String(randomInt(0, 1000000)).padStart(6, "0");
+  const text = `Код для входа в LotVPN: ${code}\n\nОн действует 10 минут. Если вы не запрашивали вход, это письмо можно не читать.`;
+  try {
+    await sendPhpMail({ to: email, subject: "Код для входа в LotVPN", text, from });
+  } catch (error) {
+    console.error("login mail failed");
+    const missing = error instanceof Error && error.code === "ENOENT";
+    return { error: missing ? "На сервере нет PHP, письмо с кодом не отправилось." : "Не удалось отправить письмо с кодом. Попробуйте ещё раз.", status: 502 };
+  }
+  await sql("update login_codes set used_at = now() where email = $1 and used_at is null", [email]);
+  await sql(
+    "insert into login_codes (id, email, code_hash, token_hash, next_path, expires_at) values ($1,$2,$3,$4,$5,$6)",
+    [nid(), email, sha(`${email}:${code}`), sha(randomBytes(16).toString("hex")), safeNext(next), new Date(Date.now() + 10 * 60 * 1000).toISOString()],
+  );
+  return { ok: true, email };
 }
 
 async function limited(email, ip) {
@@ -2291,7 +2343,7 @@ async function handle(req, res) {
     const body = JSON.parse((await readBody(req)) || "{}");
     const result = await requestLogin({ emailRaw: body.email, next: body.next, ip: clientIp(req) });
     if (result.error) return json(res, { error: result.error }, result.status);
-    return json(res, { ok: true, next: result.nextPath }, 200, { "set-cookie": cookieHeader(req, result.sessionToken) });
+    return json(res, { ok: true, email: result.email });
   }
   if (req.method === "POST" && path === "/api/auth/verify") {
     const body = JSON.parse((await readBody(req)) || "{}");

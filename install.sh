@@ -110,6 +110,25 @@ EOF
   fi
 }
 
+setup_php_mail() {
+  [[ "$(id -u)" -eq 0 ]] || return 0
+  if ! command -v php >/dev/null 2>&1; then
+    apt-get update
+    apt-get install -y php-cli
+  fi
+  if ! command -v sendmail >/dev/null 2>&1; then
+    local host
+    host="$(domain_host || true)"
+    if [[ -z "$host" ]]; then
+      echo "SITE_HOST не домен: письмо с кодом уходит только с домена сайта."
+      return 0
+    fi
+    echo "postfix postfix/mailname string ${host}" | debconf-set-selections
+    echo "postfix postfix/main_mailer_type select Internet Site" | debconf-set-selections
+    DEBIAN_FRONTEND=noninteractive apt-get install -y postfix || echo "Postfix не установился. Пока на сервере нет sendmail, код на почту не уйдёт."
+  fi
+}
+
 if [[ "${1:-}" == "start" ]]; then
   echo "Папка запуска: $(pwd)"
   if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -121,6 +140,7 @@ if [[ "${1:-}" == "start" ]]; then
     echo "server.mjs старый: строки про настоящего клиента нет"
   fi
   if [[ -f /etc/systemd/system/lotweb.service ]] && command -v systemctl >/dev/null 2>&1 && [[ "$(id -u)" -eq 0 ]]; then
+    setup_php_mail
     bind=""
     if setup_https; then
       bind="127.0.0.1"
