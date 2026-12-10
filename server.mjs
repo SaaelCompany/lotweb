@@ -2025,6 +2025,116 @@ async function reissue(invId) {
   return { ok: true };
 }
 
+function accessParts(raw) {
+  const text = String(raw || "").trim();
+  if (!text || text.length > 4000) return null;
+  if (isShareLink(text)) {
+    const uuid = decodeURIComponent(text.replace(/^[a-z0-9]+:\/\//i, "").split("@")[0] || "");
+    if (!/^[0-9a-f-]{8,}/i.test(uuid)) return null;
+    return { kind: "uuid", value: uuid, share: text, url: "" };
+  }
+  const http = safeHttp(text.split(/\s+/)[0]);
+  if (http) {
+    const id = decodeURIComponent(http.split("?")[0].split("#")[0].split("/").filter(Boolean).pop() || "");
+    if (!id) return null;
+    return { kind: "sub", value: id, share: "", url: http };
+  }
+  const email = normalizeEmail(text);
+  if (email) return { kind: "email", value: email, share: "", url: "" };
+  if (/^[A-Za-z0-9_-]{6,80}$/.test(text)) return { kind: "sub", value: text, share: "", url: "" };
+  return null;
+}
+
+async function clientsBySubId(subId) {
+  const result = await panel(`/panel/api/clients/get/subId/${encodeURIComponent(subId)}`);
+  if (result.status === 404 && !result.json) return null;
+  if (result.json?.success === false || !Array.isArray(result.json?.obj)) return [];
+  const root = await subscriptionRoot();
+  return result.json.obj.flatMap((item) => {
+    const client = item?.client ?? item;
+    if (!client || typeof client.email !== "string") return [];
+    const links = Array.isArray(item.externalLinks) ? item.externalLinks : [];
+    const share = links.find((link) => link && link.kind === "link" && typeof link.value === "string" && isShareLink(link.value));
+    const inbound = Array.isArray(item.inboundIds) ? Number(item.inboundIds[0]) : inboundIds()[0];
+    return [present(client, client.email, Number.isInteger(inbound) ? inbound : null, "clients", share?.value, root)];
+  });
+}
+
+async function emailBySearch(query) {
+  const result = await panel(`/panel/api/clients/list/paged?search=${encodeURIComponent(query)}&pageSize=5`);
+  const items = result.json?.obj?.items;
+  if (!Array.isArray(items)) return "";
+  return String(items.find((item) => item?.email)?.email || "");
+}
+
+async function locateClient(parts) {
+  const panels = readyPanels();
+  if (!panels.length) return { error: "Панель 3x-ui не подключена. Добавьте её в админке: адрес, токен и номер входящего.", status: 503 };
+  for (const item of panels) {
+    const client = await runOnPanel(item, async () => {
+      try {
+        if (parts.kind === "email") return await findClient(parts.value);
+        if (parts.kind === "sub") {
+          const rows = await clientsBySubId(parts.value);
+          if (rows?.length) return rows[0];
+          if (rows === null) {
+            const email = await emailBySearch(parts.value);
+            return email ? findClient(email) : null;
+          }
+          return null;
+        }
+        const email = await emailBySearch(parts.value);
+        return email ? findClient(email) : null;
+      } catch {
+        return null;
+      }
+    });
+    if (client) return { panel: item, client };
+  }
+  return { error: "Такого ключа нет ни на одной панели. Проверьте ссылку или ключ доступа.", status: 404 };
+}
+
+async function importExistingKey({ emailRaw, access }) {
+  const email = normalizeEmail(emailRaw);
+  if (!email) return { error: "Введите почту покупателя", status: 400 };
+  const parts = accessParts(access);
+  if (!parts) return { error: "Вставьте ссылку подписки или ключ vless", status: 400 };
+  const located = await locateClient(parts);
+  if (located.error) return located;
+  const { panel, client } = located;
+  const expiresAt = client.expiresAtMs > 0 ? new Date(client.expiresAtMs).toISOString() : new Date(Date.now() + 3650 * DAY).toISOString();
+  const subscription = parts.url || client.subscriptionUrl;
+  if (!String(subscription || "").startsWith("http")) return { error: "Панель не вернула ссылку подписки. Вставьте полную ссылку, которой пользуется клиент.", status: 400 };
+  const share = parts.share || client.shareLink || "";
+  const enabled = client.enable !== false;
+  let userId = (await sql("select id from users where email = $1", [email]))[0]?.id;
+  if (!userId) {
+    userId = nid();
+    await sql("insert into users (id, email) values ($1, $2)", [userId, email]);
+  }
+  const existing = await sql("select id from vpn_keys where client_email = $1 or (client_uuid <> '' and client_uuid = $2) limit 1", [client.email, client.uuid || ""]);
+  let keyId = existing[0]?.id;
+  if (keyId) {
+    await sql(
+      `update vpn_keys set user_id = $1, expires_at = $2, subscription_url = $3, share_link = $4, sub_id = $5, client_uuid = $6,
+       enabled = $7, inbound_id = $8, panel_id = $9, panel_api = $10, client_email = $11, label = $11, demo = 0 where id = $12`,
+      [userId, expiresAt, subscription, share, client.subId || "", client.uuid || "", enabled ? 1 : 0, client.inboundId ?? null, panel.id, client.panelApi || "clients", client.email, keyId],
+    );
+  } else {
+    keyId = nid();
+    await sql(
+      `insert into vpn_keys
+        (id, user_id, label, client_email, client_uuid, sub_id, inbound_id, expires_at, traffic_gb, subscription_url, share_link, demo, panel_api, panel_id, enabled)
+       values ($1,$2,$3,$3,$4,$5,$6,$7,0,$8,$9,0,$10,$11,$12)`,
+      [keyId, userId, client.email, client.uuid || "", client.subId || "", client.inboundId ?? null, expiresAt, subscription, share, client.panelApi || "clients", panel.id, enabled ? 1 : 0],
+    );
+  }
+  const saved = await loadKey(keyId, userId);
+  const synced = saved ? await syncKey({ ...saved, panel_id: panel.id }, saved.client_email) : null;
+  const when = synced?.expires_at || expiresAt;
+  return { ok: true, email, expires: formatDate(when), updated: Boolean(existing[0]), active: synced?.active !== false };
+}
+
 async function deliverKeyMail(issued) {
   if (!issued?.email || !String(issued.subscriptionUrl || "").startsWith("http")) return;
   const from = loginFrom();
@@ -2630,6 +2740,14 @@ async function handle(req, res) {
     const issued = await reissue(body.invId);
     if (issued.error) return json(res, { error: issued.error }, issued.status);
     return json(res, { ok: true });
+  }
+  if (req.method === "POST" && path === "/api/admin/keys") {
+    if (!user) return json(res, { error: "Войдите по почте" }, 401);
+    if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);
+    const body = JSON.parse((await readBody(req)) || "{}");
+    const added = await importExistingKey({ emailRaw: body.email, access: body.access });
+    if (added.error) return json(res, { error: added.error }, added.status);
+    return json(res, { ok: true, email: added.email, expires: added.expires, updated: added.updated, active: added.active });
   }
   if (req.method === "POST" && path === "/api/admin/plans") {
     if (!user) return json(res, { error: "Войдите по почте" }, 401);

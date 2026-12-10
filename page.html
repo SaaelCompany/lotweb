@@ -820,6 +820,10 @@
           <input id="backup-file" type="file" accept=".db,.sqlite,application/octet-stream" hidden>
         </p>
         <p id="backup-note" class="muted"></p>
+        <h2>Уже купленные ключи</h2>
+        <p class="muted">Почта покупателя и ссылка подписки или ключ vless, который у него уже есть. Срок читается из панели и дальше обновляется в кабинете.</p>
+        <form id="import-key" class="card settings-card"></form>
+        <p id="import-note" class="muted"></p>
       </section>
     </div>
   </template>
@@ -1519,6 +1523,24 @@
         if (!response.ok) { backupNote.textContent = restored.error || "Не удалось восстановить"; return; }
         backupNote.textContent = `База восстановлена: пользователей ${restored.users}, ключей ${restored.keys}, счетов ${restored.orders}.`;
         location.reload();
+      };
+      const importForm = document.getElementById("import-key");
+      const importNote = document.getElementById("import-note");
+      importForm.append(
+        field("email", "Почта покупателя", "", (input) => { input.type = "email"; input.required = true; input.placeholder = "client@mail.ru"; }),
+        field("access", "Ключ доступа", "", (input) => { input.required = true; input.placeholder = "Ссылка подписки или vless://…"; }),
+      );
+      importForm.append(el("button", "btn", "Добавить в кабинет"));
+      importForm.onsubmit = async (event) => {
+        event.preventDefault();
+        importNote.textContent = "";
+        const { response, data: added } = await api("/api/admin/keys", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(importForm))) });
+        if (!response.ok) { importNote.textContent = added.error || "Не удалось добавить ключ"; return; }
+        importForm.reset();
+        const until = String(added.expires || "").replace(/\.$/, "");
+        importNote.textContent = added.updated
+          ? `Ключ уже был в базе. Теперь он в кабинете ${added.email}, действует до ${until}.`
+          : `Ключ добавлен в кабинет ${added.email}. Срок из панели: до ${until}.`;
       };
       document.getElementById("clear-bills").onclick = async () => {
         if (!window.confirm("Удалить все счета из админки? Ключи и тарифы останутся.")) return;
