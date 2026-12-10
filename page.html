@@ -731,6 +731,7 @@
   <template id="tpl-login">
     <div class="wrap section auth-page"><div class="card stack"><p class="kicker">Вход</p><h1>Почта</h1>
       <p class="muted">На почту придёт код из 6 цифр. Пароль не нужен.</p>
+      <p class="notice">Если письма нет во входящих, проверьте папку «Спам». На Яндексе код часто оказывается там.</p>
       <p class="error" id="link-error" hidden>Ссылка устарела или уже использована. Запросите новую.</p>
       <form id="ask" class="stack"><label>Почта<input type="email" name="email" autocomplete="email" required placeholder="name@mail.ru"></label><button class="btn full" type="submit">Получить код</button></form>
       <form id="confirm" class="stack" hidden><p class="muted" id="sent">Код отправлен.</p><label>Код из письма<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required placeholder="000000"></label><button class="btn full" type="submit">Подтвердить</button><button id="resend" class="ghost" type="button">Отправить код ещё раз</button></form>
@@ -1772,6 +1773,7 @@
           return;
         }
         box.append(el("p", "", `${data.kind === "renew" ? "Ключ продлён" : "Ключ готов"}. ${accessText(data.key)}`));
+        box.append(el("p", "notice", "Письмо с ключом и QR-кодом отправлено на вашу почту. Если его нет во входящих, проверьте «Спам»."));
         if (data.key.demo) box.append(el("p", "notice", "Это образец: панель 3x-ui не была подключена в момент оплаты."));
         const area = document.createElement("textarea");
         area.readOnly = true;
