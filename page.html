@@ -579,20 +579,49 @@
       color: var(--primary);
     }
 
-    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 12px; }
-    .stat {
-      background: #fff;
-      border: 1px solid var(--line);
-      border-radius: 12px;
-      padding: 10px 12px;
+    .board {
+      margin-top: 12px;
+      background: #111217;
+      border: 1px solid #2c3235;
+      border-radius: 8px;
+      padding: 10px;
+      color: #ccccdc;
     }
-    .stat b { display: block; font-size: 22px; line-height: 1.15; letter-spacing: -0.03em; }
-    .stat span { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
-    .stat-block { margin-top: 16px; }
-    .meter.wide { margin-top: 6px; }
-    .visit-row, .activity-line { display: grid; grid-template-columns: 92px 1fr auto; gap: 8px; align-items: center; font-size: 13px; margin-top: 6px; }
-    .activity-line { grid-template-columns: 1fr; }
-    .visit-row i { display: block; height: 8px; border-radius: 99px; background: var(--gradient); }
+    .g-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 2px 4px 10px; }
+    .g-top strong { font-size: 14px; letter-spacing: .02em; }
+    .g-top span, .g-note { color: #8e8ea0; font-size: 12px; }
+    .g-stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+    .g-stat, .g-panel {
+      background: #181b1f;
+      border: 1px solid rgba(204,204,220,.12);
+      border-radius: 4px;
+      min-width: 0;
+    }
+    .g-stat { padding: 8px 10px 6px; }
+    .g-stat-title, .g-panel header {
+      color: #8e8ea0;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: .04em;
+      text-transform: uppercase;
+    }
+    .g-stat-value { margin-top: 2px; font-size: 28px; font-weight: 600; line-height: 1.1; letter-spacing: -0.03em; }
+    .g-stat svg, .g-chart { display: block; width: 100%; height: auto; }
+    .g-split { display: grid; grid-template-columns: 1.45fr .9fr; gap: 8px; margin-top: 8px; }
+    .g-panel header { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 8px 10px 0; text-transform: none; letter-spacing: 0; font-size: 13px; color: #ccccdc; font-weight: 500; }
+    .g-legend { display: flex; gap: 10px; color: #8e8ea0; font-size: 11px; font-weight: 500; }
+    .g-legend i { display: inline-block; width: 10px; height: 3px; margin-right: 4px; vertical-align: middle; border-radius: 2px; }
+    .g-body { padding: 4px 8px 8px; }
+    .g-gauge { margin-top: 8px; }
+    .g-page { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; font-size: 12px; }
+    .g-page span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .g-gauge b { font-variant-numeric: tabular-nums; }
+    .g-track { height: 10px; margin-top: 4px; border-radius: 2px; background: #2c3235; overflow: hidden; }
+    .g-track i { display: block; height: 100%; border-radius: 2px; }
+    .g-sub { margin-top: 2px; color: #8e8ea0; font-size: 11px; }
+    .g-log { display: grid; grid-template-columns: 92px 1fr; gap: 8px; padding: 5px 0; border-top: 1px solid rgba(204,204,220,.08); font-size: 12px; }
+    .g-log time { color: #8e8ea0; font-variant-numeric: tabular-nums; }
+    .g-empty { color: #8e8ea0; font-size: 12px; margin: 8px 0; }
 
     /* ---------- Footer ---------- */
     .site-footer {
@@ -641,7 +670,8 @@
       .site-footer .wrap {
         grid-template-columns: 1fr;
       }
-      .hero-intro .know, .settings-grid, .stats { grid-template-columns: 1fr 1fr; }
+      .hero-intro .know, .settings-grid, .g-stats { grid-template-columns: 1fr 1fr; }
+      .g-split { grid-template-columns: 1fr; }
       .hero-intro h1 { font-size: 24px; }
       .price { font-size: 26px; }
       .user { display: none; }
@@ -659,7 +689,6 @@
       .hero-intro .know { grid-template-columns: 1fr; }
       .hero-intro { padding: 24px 0 28px; }
       .hero-intro h1 { font-size: 22px; }
-      .stats { grid-template-columns: 1fr 1fr; }
       .doc { padding: 20px; }
       .card, .tariff { padding: 20px; }
       .site-footer .wrap { gap: 24px; padding: 40px 0 36px; }
@@ -755,12 +784,12 @@
         <button class="admin-tab" type="button" role="tab" data-tab="backup" aria-selected="false">Копия</button>
       </div>
       <section class="admin-panel" data-panel="stats">
-        <h2>Обзор</h2>
-        <p class="muted">Действующие подключения — ключи, которые ещё не истекли и включены. Нагрузка — занятые места на панелях. Посещаемость — открытия страниц сайта.</p>
         <div id="stats"></div>
       </section>
       <section class="admin-panel" data-panel="payment" hidden>
         <p class="muted">Панель, оплата и цены сохраняются здесь и начинают работать сразу. Почта администратора по-прежнему задаётся в ADMIN_EMAIL. Callback URL в кабинете платёжной системы: адрес этого сайта по HTTPS с путём /api/platega/callback.</p>
+        <h2>Письма</h2>
+        <form id="mail-form" class="card settings-card"></form>
         <h2>Оплата</h2>
         <form id="payment-form" class="card settings-card"></form>
       </section>
@@ -1254,10 +1283,62 @@
       return form;
     }
 
-    function statCard(value, label) {
-      const card = el("div", "stat");
-      card.append(el("b", "", String(value)), el("span", "", label));
-      return card;
+    function svgEl(name, attrs) {
+      const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+      Object.entries(attrs).forEach(([key, value]) => node.setAttribute(key, value));
+      return node;
+    }
+
+    function sparkline(values, color) {
+      const w = 140;
+      const h = 32;
+      const max = Math.max(1, ...values);
+      const coords = values.map((value, index) => {
+        const x = values.length === 1 ? w / 2 : (index / (values.length - 1)) * w;
+        const y = 2 + (1 - value / max) * (h - 4);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      });
+      const svg = svgEl("svg", { viewBox: `0 0 ${w} ${h}`, "aria-hidden": "true" });
+      svg.append(svgEl("polyline", { points: coords.join(" "), fill: "none", stroke: color, "stroke-width": "1.6" }));
+      return svg;
+    }
+
+    function areaChart(labels, series) {
+      const w = 720;
+      const h = 196;
+      const left = 34;
+      const right = 10;
+      const top = 12;
+      const bottom = 26;
+      const max = Math.max(1, ...series.flatMap((item) => item.values));
+      const xAt = (index) => left + (labels.length <= 1 ? 0 : (index / (labels.length - 1)) * (w - left - right));
+      const yAt = (value) => top + (1 - value / max) * (h - top - bottom);
+      const svg = svgEl("svg", { viewBox: `0 0 ${w} ${h}`, class: "g-chart", role: "img" });
+      for (let tick = 0; tick <= 3; tick += 1) {
+        const y = top + (tick / 3) * (h - top - bottom);
+        svg.append(svgEl("line", { x1: left, x2: w - right, y1: y, y2: y, stroke: "rgba(204,204,220,.15)", "stroke-width": "1" }));
+        const label = svgEl("text", { x: 0, y: y + 3, fill: "#8e8ea0", "font-size": "10" });
+        label.textContent = String(Math.round(max * (1 - tick / 3)));
+        svg.append(label);
+      }
+      series.forEach((item) => {
+        const line = item.values.map((value, index) => `${index ? "L" : "M"}${xAt(index).toFixed(1)},${yAt(value).toFixed(1)}`).join(" ");
+        svg.append(svgEl("path", { d: `${line} L${xAt(item.values.length - 1).toFixed(1)},${yAt(0).toFixed(1)} L${xAt(0).toFixed(1)},${yAt(0).toFixed(1)} Z`, fill: item.color, opacity: "0.16" }));
+        svg.append(svgEl("path", { d: line, fill: "none", stroke: item.color, "stroke-width": "2" }));
+      });
+      labels.forEach((label, index) => {
+        if (index % 2) return;
+        const text = svgEl("text", { x: xAt(index), y: h - 6, fill: "#8e8ea0", "font-size": "10", "text-anchor": "middle" });
+        text.textContent = label.slice(5);
+        svg.append(text);
+      });
+      return svg;
+    }
+
+    function gaugeColor(percent) {
+      if (percent >= 90) return "#f2495c";
+      if (percent >= 70) return "#ff9830";
+      return "#73bf69";
     }
 
     function loadStats() {
@@ -1268,62 +1349,116 @@
       api("/api/admin/stats").then(({ response, data }) => {
         box.dataset.loading = "";
         if (!response.ok) { box.replaceChildren(el("p", "error", data.error || "Не удалось посчитать")); return; }
-        const grid = el("div", "stats");
+        const days = data.visits.days || [];
+        const views = days.map((day) => day.views);
+        const uniques = days.map((day) => day.unique);
+        const seats = data.panels.reduce((sum, panel) => sum + (Number(panel.max) || 0), 0);
+        const used = data.panels.reduce((sum, panel) => sum + (Number(panel.used) || 0), 0);
+        const load = seats ? Math.round((used / seats) * 100) : 0;
+        const board = el("div", "board");
+        const top = el("div", "g-top");
+        top.append(el("strong", "", "LotVPN"), el("span", "", "последние 14 дней"));
+        const stats = el("div", "g-stats");
         const cards = [
-          [data.keys.active, "Действующие ключи"],
-          [data.keys.expired, "Истёкшие ключи"],
-          [data.keys.disabled, "Выключенные ключи"],
-          [data.users.total, "Пользователи"],
-          [data.users.today, "Новые сегодня"],
-          [data.users.week, "Новые за 7 дней"],
-          [data.orders.pending, "Счета без оплаты"],
-          [data.orders.paidWeek, "Оплаты за 7 дней"],
-          [data.visits.today, "Визиты сегодня"],
-          [data.visits.uniqueToday, "Посетители сегодня"],
-          [data.visits.week, "Визиты за 7 дней"],
-          [data.loginsToday, "Входы сегодня"],
+          ["Действующие", data.keys.active, "#73bf69", views],
+          ["Занято мест", `${load}%`, gaugeColor(load), data.panels.map((panel) => panel.max ? Math.round((panel.used / panel.max) * 100) : 0)],
+          ["Пользователи", data.users.total, "#5794f2", days.map((day) => day.users || 0)],
+          ["Визиты сегодня", data.visits.today, "#b877d9", views],
+          ["Оплачено за 7 дней", rub(data.orders.revenueWeek), "#ff9830", days.map((day) => day.paid || 0)],
         ];
-        cards.forEach(([value, label]) => grid.append(statCard(value, label)));
-        const money = el("p", "muted");
-        money.textContent = `Оплачено сегодня ${rub(data.orders.revenueToday)}, за 7 дней ${rub(data.orders.revenueWeek)}.`;
-        const panels = el("div", "stat-block");
-        panels.append(el("h2", "", "Нагрузка панелей"));
-        if (!data.panels.length) panels.append(el("p", "muted", "Панели ещё не добавлены."));
-        data.panels.forEach((panel) => {
-          const row = el("div", "visit-row");
-          const max = Math.max(1, Number(panel.max) || 1);
-          const used = Number(panel.used) || 0;
-          row.append(el("span", "", panel.title), document.createElement("span"));
-          const bar = row.children[1];
-          bar.className = "meter wide";
-          const fill = document.createElement("span");
-          fill.style.width = `${Math.min(100, Math.round((used / max) * 100))}%`;
-          bar.append(fill);
-          row.append(el("span", "", `${used} из ${panel.max}${panel.enabled ? "" : ", выкл."}`));
-          panels.append(row);
+        cards.forEach(([title, value, color, series]) => {
+          const card = el("div", "g-stat");
+          card.append(el("div", "g-stat-title", title));
+          const number = el("div", "g-stat-value", String(value));
+          number.style.color = color;
+          card.append(number, sparkline(series.length ? series : [0], color));
+          stats.append(card);
         });
-        const visits = el("div", "stat-block");
-        visits.append(el("h2", "", "Посещаемость"));
-        const peak = Math.max(1, ...data.visits.days.map((day) => day.views));
-        data.visits.days.forEach((day) => {
-          const row = el("div", "visit-row");
-          row.append(el("span", "", day.day.slice(5)), document.createElement("span"));
-          const track = row.children[1];
-          track.className = "meter wide";
-          const fill = document.createElement("span");
-          fill.style.width = `${Math.max(day.views ? 4 : 0, Math.round((day.views / peak) * 100))}%`;
-          track.append(fill);
-          row.append(el("span", "", `${day.views} / ${day.unique}`));
-          visits.append(row);
-        });
+        const visitPanel = el("section", "g-panel");
+        const visitHead = el("header");
+        const visitLegend = el("span", "g-legend");
+        visitLegend.innerHTML = `<i style="background:#5794f2"></i>открытия <i style="background:#73bf69"></i>посетители`;
+        visitHead.append(el("span", "", "Посещаемость"), visitLegend);
+        const visitBody = el("div", "g-body");
+        visitBody.append(areaChart(days.map((day) => day.day), [
+          { color: "#5794f2", values: views },
+          { color: "#73bf69", values: uniques },
+        ]));
         if (data.visits.pages.length) {
-          visits.append(el("p", "muted", data.visits.pages.map((page) => `${page.path} — ${page.views}`).join(" · ")));
+          data.visits.pages.forEach((page) => {
+            const row = el("div", "g-page");
+            row.append(el("span", "", page.path), el("b", "", String(page.views)));
+            visitBody.append(row);
+          });
         }
-        const activity = el("div", "stat-block");
-        activity.append(el("h2", "", "Активность"));
-        if (!data.activity.length) activity.append(el("p", "muted", "Событий пока нет."));
-        data.activity.forEach((item) => activity.append(el("div", "activity-line", item.text)));
-        box.replaceChildren(grid, money, panels, visits, activity);
+        visitPanel.append(visitHead, visitBody);
+        const payPanel = el("section", "g-panel");
+        const payHead = el("header");
+        const payLegend = el("span", "g-legend");
+        payLegend.innerHTML = `<i style="background:#ff9830"></i>оплаты <i style="background:#5794f2"></i>новые`;
+        payHead.append(el("span", "", "Оплаты и регистрации"), payLegend);
+        const payBody = el("div", "g-body");
+        payBody.append(areaChart(days.map((day) => day.day), [
+          { color: "#ff9830", values: days.map((day) => day.paid || 0) },
+          { color: "#5794f2", values: days.map((day) => day.users || 0) },
+        ]));
+        payBody.append(el("p", "g-sub", `Сегодня ${rub(data.orders.revenueToday)} · счетов без оплаты ${data.orders.pending} · входов сегодня ${data.loginsToday}`));
+        payPanel.append(payHead, payBody);
+        const split = el("div", "g-split");
+        split.append(visitPanel, payPanel);
+        const gaugePanel = el("section", "g-panel");
+        gaugePanel.append(el("header", "", "Нагрузка панелей"));
+        const gaugeBody = el("div", "g-body");
+        if (!data.panels.length) gaugeBody.append(el("p", "g-empty", "Панели ещё не добавлены."));
+        data.panels.forEach((panel) => {
+          const max = Math.max(1, Number(panel.max) || 1);
+          const percent = Math.min(100, Math.round(((Number(panel.used) || 0) / max) * 100));
+          const row = el("div", "g-gauge");
+          const line = el("div", "g-gauge-top");
+          line.append(el("span", "", panel.title), el("b", "", `${percent}%`));
+          const track = el("div", "g-track");
+          const fill = document.createElement("i");
+          fill.style.width = `${percent}%`;
+          fill.style.background = gaugeColor(percent);
+          track.append(fill);
+          row.append(line, track, el("div", "g-sub", `${panel.used} из ${panel.max}${panel.enabled ? "" : " · выключена"}`));
+          gaugeBody.append(row);
+        });
+        gaugePanel.append(gaugeBody);
+        const keysPanel = el("section", "g-panel");
+        keysPanel.append(el("header", "", "Ключи"));
+        const keysBody = el("div", "g-body");
+        [["Действующие", data.keys.active, data.keys.active + data.keys.expired + data.keys.disabled, "#73bf69"], ["Истёкшие", data.keys.expired, data.keys.active + data.keys.expired + data.keys.disabled, "#fade2a"], ["Выключенные", data.keys.disabled, data.keys.active + data.keys.expired + data.keys.disabled, "#f2495c"]].forEach(([title, value, total, color]) => {
+          const percent = total ? Math.round((value / total) * 100) : 0;
+          const row = el("div", "g-gauge");
+          const line = el("div", "g-gauge-top");
+          line.append(el("span", "", title), el("b", "", String(value)));
+          const track = el("div", "g-track");
+          const fill = document.createElement("i");
+          fill.style.width = `${percent}%`;
+          fill.style.background = color;
+          track.append(fill);
+          row.append(line, track);
+          keysBody.append(row);
+        });
+        keysPanel.append(keysBody);
+        const lower = el("div", "g-split");
+        lower.append(gaugePanel, keysPanel);
+        const logPanel = el("section", "g-panel");
+        logPanel.append(el("header", "", "Активность"));
+        const logBody = el("div", "g-body");
+        if (!data.activity.length) logBody.append(el("p", "g-empty", "Событий пока нет."));
+        data.activity.forEach((item) => {
+          const row = el("div", "g-log");
+          const stamp = String(item.at || "");
+          row.append(el("time", "", stamp ? stamp.slice(5, 16).replace("T", " ") : ""), el("span", "", item.text));
+          logBody.append(row);
+        });
+        logPanel.append(logBody);
+        const note = el("p", "g-note");
+        note.textContent = "Действующие — включённые ключи, срок которых ещё не вышел. Нагрузка — занятые места на панелях. Визиты — открытия страниц.";
+        board.append(top, stats, split, lower, logPanel, note);
+        box.replaceChildren(board);
       }).catch(() => {
         box.dataset.loading = "";
         box.replaceChildren(el("p", "error", "Не удалось посчитать"));
@@ -1420,9 +1555,42 @@
       (data.plans || []).forEach((plan) => list.append(planForm(plan, false)));
       planForm({ id: "", title: "", days: 30, priceRub: 150, trafficGb: 0, sort: 10, active: true }, true);
       paymentForm(data.payment || {});
+      mailForm(data.mail || {});
       const panels = document.getElementById("panel-list");
       (data.panels || []).forEach((panel) => panels.append(panelForm(panel, false)));
       panelForm({ title: "", baseUrl: "", inboundIds: "", subBaseUrl: "", username: "", flow: "xtls-rprx-vision", maxClients: 100, sort: (data.panels || []).length + 1, enabled: true, insecureTls: false }, true);
+    }
+
+    function mailForm(mail) {
+      const form = document.getElementById("mail-form");
+      const grid = el("div", "settings-grid");
+      grid.append(field("domain", "Домен отправителя", mail.domain || "lotvkno.top", (input) => { input.required = true; input.placeholder = "lotvkno.top"; }));
+      const button = el("button", "btn", "Сохранить домен");
+      button.type = "submit";
+      const test = el("button", "ghost", "Отправить пробное письмо");
+      test.type = "button";
+      const note = el("p", "muted", "Код уходит с адреса noreply@этот-домен, даже если сайт открыт по IP и домен на этот сервер не указывает. Чтобы письмо не терялось, в DNS домена нужна запись TXT: v=spf1 ip4:АДРЕС-ЭТОГО-СЕРВЕРА ~all.");
+      const err = el("p", "error");
+      form.append(grid, button, test, note, err);
+      form.onsubmit = async (event) => {
+        event.preventDefault();
+        err.textContent = "";
+        const body = Object.fromEntries(new FormData(form).entries());
+        const { response, data } = await api("/api/admin/mail", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+        if (!response.ok) { err.textContent = data.error || "Не сохранилось"; return; }
+        err.className = "muted";
+        err.textContent = `Письма уходят с noreply@${data.domain}`;
+      };
+      test.onclick = async () => {
+        err.className = "error";
+        err.textContent = "";
+        test.disabled = true;
+        const { response, data } = await api("/api/admin/mail-test", { method: "POST" });
+        test.disabled = false;
+        if (!response.ok) { err.textContent = data.error || "Письмо не ушло"; return; }
+        err.className = "muted";
+        err.textContent = `Пробное письмо отправлено с ${data.from}`;
+      };
     }
 
     function paymentForm(payment) {

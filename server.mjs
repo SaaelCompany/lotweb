@@ -40,6 +40,8 @@ if (process.argv[2] === "setup") {
 PORT=3000
 # Домен без порта. Пустая строка — сайт откроется по http://IP на порту 80.
 SITE_HOST=
+# Домен, с которого уходит код входа. Сайт при этом может открываться по IP.
+MAIL_DOMAIN=lotvkno.top
 # Необязательно. Если указан, при первом запуске строки один раз копируются в data/shop.db.
 # DATABASE_URL=postgres://lot:password@127.0.0.1:5432/lot
 
@@ -208,7 +210,7 @@ const paymentMethods = [2, 3, 11, 12, 13, 14];
 let settingsCache = { mtime: -1, data: null };
 
 function emptySettings() {
-  return { payment: { merchantId: "", secret: "", method: "2", apiBase: "" }, panels: [] };
+  return { payment: { merchantId: "", secret: "", method: "2", apiBase: "" }, panels: [], mail: { domain: "" } };
 }
 
 function envSettings() {
@@ -238,6 +240,7 @@ function envSettings() {
       apiBase: env("PLATEGA_API_BASE"),
     },
     panels,
+    mail: { domain: cleanDomain(env("MAIL_DOMAIN")) },
   };
 }
 
@@ -251,6 +254,7 @@ function normalizeSettings(raw) {
     apiBase: String(payment.apiBase || "").trim(),
   };
   base.panels = Array.isArray(raw?.panels) ? raw.panels.map(normalizePanel).filter(Boolean) : [];
+  base.mail = { domain: cleanDomain(raw?.mail?.domain) };
   return base;
 }
 
@@ -434,14 +438,20 @@ function mailConfigured() {
   return Boolean(env("SMTP_HOST") && env("SMTP_FROM"));
 }
 
-function siteDomain() {
-  const host = env("SITE_HOST").toLowerCase();
-  if (!/^[a-z0-9.-]+$/.test(host) || host.includes("..") || /^\d+\.\d+\.\d+\.\d+$/.test(host)) return "";
+function cleanDomain(value) {
+  const host = String(value || "").trim().toLowerCase().replace(/\.$/, "");
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(host)) return "";
+  if (host.includes("..") || /^\d+\.\d+\.\d+\.\d+$/.test(host)) return "";
   return host;
 }
 
+function mailDomain() {
+  const saved = existsSync(settingsFile) ? cleanDomain(loadSettings().mail?.domain) : "";
+  return saved || cleanDomain(env("MAIL_DOMAIN")) || "lotvkno.top";
+}
+
 function loginFrom() {
-  const domain = siteDomain();
+  const domain = mailDomain();
   return domain ? `LotVPN <noreply@${domain}>` : "";
 }
 
@@ -467,6 +477,13 @@ function sendPhpMail({ to, subject, text, from }) {
     });
     child.stdin.end(JSON.stringify({ to, subject, text, from }));
   });
+}
+
+function mailErrorText(error) {
+  if (error instanceof Error && error.code === "ENOENT") return "На сервере нет PHP, письмо не отправилось.";
+  const detail = error instanceof Error ? error.message : "";
+  if (/mail\(\) failed|mail failed|sendmail/i.test(detail)) return "На сервере нет программы отправки почты. Запустите ./install.sh start от root: она ставит Postfix, и письмо уходит с noreply@lotvkno.top.";
+  return "Не удалось отправить письмо. Попробуйте ещё раз.";
 }
 
 function adminEmails() {
@@ -954,7 +971,7 @@ async function requestLogin({ emailRaw, next, ip }) {
   const email = normalizeEmail(emailRaw);
   if (!email) return { error: "Введите почту целиком, например name@mail.ru", status: 400 };
   const from = loginFrom();
-  if (!from) return { error: "Письмо с кодом уходит с домена сайта. Укажите домен в SITE_HOST и перезапустите сайт.", status: 503 };
+  if (!from) return { error: "Не задан домен, с которого уходит письмо.", status: 503 };
   if (await limited(email, ip)) return { error: "Слишком много попыток. Попробуйте через 15 минут.", status: 429 };
   const code = String(randomInt(0, 1000000)).padStart(6, "0");
   const text = `Код для входа в LotVPN: ${code}\n\nОн действует 10 минут. Если вы не запрашивали вход, это письмо можно не читать.`;
@@ -962,8 +979,7 @@ async function requestLogin({ emailRaw, next, ip }) {
     await sendPhpMail({ to: email, subject: "Код для входа в LotVPN", text, from });
   } catch (error) {
     console.error("login mail failed");
-    const missing = error instanceof Error && error.code === "ENOENT";
-    return { error: missing ? "На сервере нет PHP, письмо с кодом не отправилось." : "Не удалось отправить письмо с кодом. Попробуйте ещё раз.", status: 502 };
+    return { error: mailErrorText(error), status: 502 };
   }
   await sql("update login_codes set used_at = now() where email = $1 and used_at is null", [email]);
   await sql(
@@ -1531,6 +1547,7 @@ async function adminSettingsView() {
       method: Number(settings.payment.method) || 2,
       apiBase: settings.payment.apiBase,
     },
+    mail: { domain: mailDomain() },
     panels: panels.map((panel, index) => publicPanel(panel, (counts.get(panel.id) || 0) + (index === home ? unassigned : 0))),
   };
 }
@@ -1554,6 +1571,14 @@ function savePayment(input) {
   }
   saveSettings({ ...current, payment: { merchantId, secret, method, apiBase } });
   return { ok: true };
+}
+
+function saveMailDomain(input) {
+  const domain = cleanDomain(input.domain);
+  if (!domain) return { error: "Укажите домен, например lotvkno.top", status: 400 };
+  const current = loadSettings();
+  saveSettings({ ...current, mail: { domain } });
+  return { ok: true, domain };
 }
 
 function panelFromInput(input, existing) {
@@ -2351,6 +2376,10 @@ async function adminStats() {
   const uniqueRows = await sql("select day, count(*) as count from visitors where day >= $1 group by day", [days[0]]);
   const hits = new Map(hitRows.map((row) => [row.day, Number(row.views)]));
   const uniques = new Map(uniqueRows.map((row) => [row.day, Number(row.count)]));
+  const userDayRows = await sql("select substr(created_at, 1, 10) as day, count(*) as count from users where created_at >= $1 group by day", [days[0]]);
+  const paidDayRows = await sql("select substr(paid_at, 1, 10) as day, count(*) as count from orders where status = 'paid' and paid_at >= $1 group by day", [days[0]]);
+  const userDays = new Map(userDayRows.map((row) => [row.day, Number(row.count)]));
+  const paidDays = new Map(paidDayRows.map((row) => [row.day, Number(row.count)]));
   const pages = await sql("select path, sum(views) as views from page_hits where day >= $1 group by path order by views desc limit 8", [weekStart]);
   const joinedUsers = await sql("select email, created_at as at from users order by created_at desc limit 6");
   const joinedOrders = await sql(
@@ -2375,7 +2404,7 @@ async function adminStats() {
       week: days.slice(-7).reduce((sum, day) => sum + (hits.get(day) || 0), 0),
       uniqueToday: uniques.get(today) || 0,
       uniqueWeek: days.slice(-7).reduce((sum, day) => sum + (uniques.get(day) || 0), 0),
-      days: days.map((day) => ({ day, views: hits.get(day) || 0, unique: uniques.get(day) || 0 })),
+      days: days.map((day) => ({ day, views: hits.get(day) || 0, unique: uniques.get(day) || 0, users: userDays.get(day) || 0, paid: paidDays.get(day) || 0 })),
       pages: pages.map((row) => ({ path: row.path, views: Number(row.views) })),
     },
     activity,
@@ -2488,6 +2517,7 @@ async function handle(req, res) {
     return json(res, {
       plans: (await listPlansAll()).map(planJson),
       payment: settings.payment,
+      mail: settings.mail,
       panels: settings.panels,
       orders: orders.map((order) => ({
         invId: order.inv_id,
@@ -2556,6 +2586,31 @@ async function handle(req, res) {
     const saved = savePayment(body);
     if (saved.error) return json(res, { error: saved.error }, saved.status);
     return json(res, { ok: true });
+  }
+  if (req.method === "POST" && path === "/api/admin/mail") {
+    if (!user) return json(res, { error: "Войдите по почте" }, 401);
+    if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);
+    const body = JSON.parse((await readBody(req)) || "{}");
+    const saved = saveMailDomain(body);
+    if (saved.error) return json(res, { error: saved.error }, saved.status);
+    return json(res, { ok: true, domain: saved.domain });
+  }
+  if (req.method === "POST" && path === "/api/admin/mail-test") {
+    if (!user) return json(res, { error: "Войдите по почте" }, 401);
+    if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);
+    const from = loginFrom();
+    try {
+      await sendPhpMail({
+        to: user.email,
+        subject: "Проверка почты LotVPN",
+        text: `Это пробное письмо. Коды для входа уходят с адреса ${from}.`,
+        from,
+      });
+    } catch (error) {
+      console.error("test mail failed");
+      return json(res, { error: mailErrorText(error) }, 502);
+    }
+    return json(res, { ok: true, from });
   }
   if (req.method === "POST" && path === "/api/admin/panels") {
     if (!user) return json(res, { error: "Войдите по почте" }, 401);

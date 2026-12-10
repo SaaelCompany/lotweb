@@ -116,17 +116,30 @@ setup_php_mail() {
     apt-get update
     apt-get install -y php-cli
   fi
+  local host
+  host="$(mail_domain)"
   if ! command -v sendmail >/dev/null 2>&1; then
-    local host
-    host="$(domain_host || true)"
-    if [[ -z "$host" ]]; then
-      echo "SITE_HOST не домен: письмо с кодом уходит только с домена сайта."
-      return 0
-    fi
     echo "postfix postfix/mailname string ${host}" | debconf-set-selections
     echo "postfix postfix/main_mailer_type select Internet Site" | debconf-set-selections
     DEBIAN_FRONTEND=noninteractive apt-get install -y postfix || echo "Postfix не установился. Пока на сервере нет sendmail, код на почту не уйдёт."
   fi
+  if command -v postconf >/dev/null 2>&1; then
+    postconf -e "myhostname=${host}"
+    postconf -e "myorigin=${host}"
+    postconf -e "inet_interfaces=loopback-only"
+    postfix reload >/dev/null 2>&1 || systemctl reload postfix >/dev/null 2>&1 || true
+    echo "Письма с кодом уходят с noreply@${host}. Запись A домена на этот сервер для отправки не нужна."
+  fi
+}
+
+mail_domain() {
+  local host
+  host="$(env_value MAIL_DOMAIN)"
+  if [[ "$host" =~ ^[A-Za-z0-9.-]+$ ]] && [[ ! "$host" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    printf '%s' "$host"
+    return 0
+  fi
+  printf '%s' "lotvkno.top"
 }
 
 if [[ "${1:-}" == "start" ]]; then
