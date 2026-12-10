@@ -135,11 +135,17 @@ setup_php_mail() {
 mail_domain() {
   local host
   host="$(env_value MAIL_DOMAIN)"
+  host="${host#http://}"
+  host="${host#https://}"
+  host="${host%%/*}"
+  if [[ "$host" == "lotvkno.top" ]]; then
+    host=""
+  fi
   if [[ "$host" =~ ^[A-Za-z0-9.-]+$ ]] && [[ ! "$host" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     printf '%s' "$host"
     return 0
   fi
-  printf '%s' "lotvkno.top"
+  printf '%s' "lotvknp.top"
 }
 
 if [[ "${1:-}" == "start" ]]; then

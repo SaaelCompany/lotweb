@@ -41,7 +41,7 @@ PORT=3000
 # Домен без порта. Пустая строка — сайт откроется по http://IP на порту 80.
 SITE_HOST=
 # Домен, с которого уходит код входа. Сайт при этом может открываться по IP.
-MAIL_DOMAIN=lotvkno.top
+MAIL_DOMAIN=lotvknp.top
 # Необязательно. Если указан, при первом запуске строки один раз копируются в data/shop.db.
 # DATABASE_URL=postgres://lot:password@127.0.0.1:5432/lot
 
@@ -439,15 +439,15 @@ function mailConfigured() {
 }
 
 function cleanDomain(value) {
-  const host = String(value || "").trim().toLowerCase().replace(/\.$/, "");
+  const host = String(value || "").trim().toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//, "").replace(/[/?#].*$/, "").replace(/\.$/, "");
   if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(host)) return "";
   if (host.includes("..") || /^\d+\.\d+\.\d+\.\d+$/.test(host)) return "";
-  return host;
+  return host === "lotvkno.top" ? "lotvknp.top" : host;
 }
 
 function mailDomain() {
   const saved = existsSync(settingsFile) ? cleanDomain(loadSettings().mail?.domain) : "";
-  return saved || cleanDomain(env("MAIL_DOMAIN")) || "lotvkno.top";
+  return saved || cleanDomain(env("MAIL_DOMAIN")) || "lotvknp.top";
 }
 
 function loginFrom() {
@@ -482,7 +482,7 @@ function sendPhpMail({ to, subject, text, from }) {
 function mailErrorText(error) {
   if (error instanceof Error && error.code === "ENOENT") return "На сервере нет PHP, письмо не отправилось.";
   const detail = error instanceof Error ? error.message : "";
-  if (/mail\(\) failed|mail failed|sendmail/i.test(detail)) return "На сервере нет программы отправки почты. Запустите ./install.sh start от root: она ставит Postfix, и письмо уходит с noreply@lotvkno.top.";
+  if (/mail\(\) failed|mail failed|sendmail/i.test(detail)) return "На сервере нет программы отправки почты. Запустите ./install.sh start от root: она ставит Postfix, и письмо уходит с noreply@lotvknp.top.";
   return "Не удалось отправить письмо. Попробуйте ещё раз.";
 }
 
@@ -1575,7 +1575,7 @@ function savePayment(input) {
 
 function saveMailDomain(input) {
   const domain = cleanDomain(input.domain);
-  if (!domain) return { error: "Укажите домен, например lotvkno.top", status: 400 };
+  if (!domain) return { error: "Укажите домен, например lotvknp.top", status: 400 };
   const current = loadSettings();
   saveSettings({ ...current, mail: { domain } });
   return { ok: true, domain };

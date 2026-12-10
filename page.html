@@ -1564,7 +1564,7 @@
     function mailForm(mail) {
       const form = document.getElementById("mail-form");
       const grid = el("div", "settings-grid");
-      grid.append(field("domain", "Домен отправителя", mail.domain || "lotvkno.top", (input) => { input.required = true; input.placeholder = "lotvkno.top"; }));
+      grid.append(field("domain", "Домен отправителя", mail.domain || "lotvknp.top", (input) => { input.required = true; input.placeholder = "lotvknp.top"; }));
       const button = el("button", "btn", "Сохранить домен");
       button.type = "submit";
       const test = el("button", "ghost", "Отправить пробное письмо");
