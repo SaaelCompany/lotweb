@@ -151,6 +151,7 @@ const SCHEMA = [
   )`,
   `alter table vpn_keys add column if not exists enabled boolean not null default true`,
   `alter table vpn_keys add column if not exists panel_id text not null default ''`,
+  `alter table vpn_keys add column if not exists remind_for text not null default ''`,
   `create index if not exists vpn_keys_user_idx on vpn_keys (user_id)`,
   `create sequence if not exists order_inv_seq start with 1000`,
   `create table if not exists orders (
@@ -455,7 +456,7 @@ function loginFrom() {
   return domain ? `LotVPN <noreply@${domain}>` : "";
 }
 
-function sendPhpMail({ to, subject, text, from }) {
+function sendPhpMail({ to, subject, text, from, html = "", qr }) {
   return new Promise((resolve, reject) => {
     const args = [];
     if (process.env.LOTWEB_SENDMAIL_PATH) args.push("-d", `sendmail_path=${process.env.LOTWEB_SENDMAIL_PATH}`);
@@ -475,7 +476,10 @@ function sendPhpMail({ to, subject, text, from }) {
       if (code === 0) resolve();
       else reject(new Error(errorText.trim() || "mail failed"));
     });
-    child.stdin.end(JSON.stringify({ to, subject, text, from }));
+    const payload = { to, subject, text, from };
+    if (html) payload.html = html;
+    if (qr) payload.qr = Buffer.from(qr).toString("base64");
+    child.stdin.end(JSON.stringify(payload));
   });
 }
 
@@ -2021,6 +2025,68 @@ async function reissue(invId) {
   return { ok: true };
 }
 
+async function deliverKeyMail(issued) {
+  if (!issued?.email || !String(issued.subscriptionUrl || "").startsWith("http")) return;
+  const from = loginFrom();
+  if (!from) return;
+  const verb = issued.renewed ? "Подписка продлена" : "Подписка оплачена";
+  const text = `${verb}.\n\n${issued.label} действует до ${issued.expires}.\n\nСсылка для Happ и Incy:\n${issued.subscriptionUrl}\n\nQR-код в этом письме. Его можно сканировать из приложения.`;
+  const html = `<div style="font-family:sans-serif;color:#111"><p>${esc(verb)}.</p><p>${esc(issued.label)} действует до <b>${esc(issued.expires)}</b>.</p><p>Ссылка для Happ и Incy:<br><a href="${esc(issued.subscriptionUrl)}">${esc(issued.subscriptionUrl)}</a></p><p><img src="cid:qr@lotvknp.top" alt="QR-код подписки" width="280" height="280"></p></div>`;
+  const qr = await QRCode.toBuffer(issued.subscriptionUrl, { width: 280, margin: 1, color: { dark: "#14352c", light: "#ffffff" } });
+  await sendPhpMail({ to: issued.email, subject: verb, text, from, html, qr });
+}
+
+async function deliverExpiryMail(row) {
+  const from = loginFrom();
+  if (!from || !row.email) return false;
+  const expires = formatDate(row.expires_at);
+  const left = Math.max(1, Math.ceil((new Date(row.expires_at).getTime() - Date.now()) / DAY));
+  const link = String(row.subscription_url || "");
+  const linkText = link.startsWith("http") ? `\n\nСсылка подписки:\n${link}` : "";
+  const text = `Подписка LotVPN заканчивается ${expires}. Осталось ${left} дн.\n\nПродлите её в кабинете, чтобы ключ не отключился.${linkText}`;
+  const image = link.startsWith("http") ? `<p><img src="cid:qr@lotvknp.top" alt="QR-код подписки" width="280" height="280"></p>` : "";
+  const html = `<div style="font-family:sans-serif;color:#111"><p>Подписка заканчивается <b>${esc(expires)}</b>. Осталось ${left} дн.</p><p>Продлите её в кабинете, чтобы ключ не отключился.</p>${link.startsWith("http") ? `<p><a href="${esc(link)}">${esc(link)}</a></p>${image}` : ""}</div>`;
+  const qr = link.startsWith("http") ? await QRCode.toBuffer(link, { width: 280, margin: 1, color: { dark: "#14352c", light: "#ffffff" } }) : null;
+  await sendPhpMail({ to: row.email, subject: "Подписка LotVPN заканчивается", text, from, html, qr });
+  return true;
+}
+
+let reminding = false;
+
+async function sendDueReminders() {
+  if (reminding) return;
+  reminding = true;
+  try {
+    const until = new Date(Date.now() + 3 * DAY).toISOString();
+    const rows = await sql(
+      `select vpn_keys.id, vpn_keys.expires_at, vpn_keys.subscription_url, users.email
+       from vpn_keys join users on users.id = vpn_keys.user_id
+       where vpn_keys.enabled = 1 and vpn_keys.demo = 0
+         and vpn_keys.expires_at > lot_now() and vpn_keys.expires_at <= $1
+         and vpn_keys.remind_for <> vpn_keys.expires_at
+       limit 20`,
+      [until],
+    );
+    for (const row of rows) {
+      try {
+        await deliverExpiryMail(row);
+        await sql("update vpn_keys set remind_for = expires_at where id = $1 and expires_at = $2", [row.id, row.expires_at]);
+      } catch {
+        console.error("remind mail failed");
+      }
+    }
+  } finally {
+    reminding = false;
+  }
+}
+
+function startReminders() {
+  const delay = Number(process.env.LOTWEB_REMIND_DELAY_MS || 5000);
+  const run = () => sendDueReminders().catch(() => {});
+  setTimeout(run, Number.isFinite(delay) && delay >= 0 ? delay : 5000);
+  setInterval(run, 15 * 60 * 1000);
+}
+
 async function provision(invId, demo) {
   const claimed = await sql(
     `update orders set claim_until = now() + interval '60 seconds'
@@ -2034,17 +2100,11 @@ async function provision(invId, demo) {
   }
   try {
     const issued = await applyClaimed(invId, demo);
-    if (issued && !issued.demo && mailConfigured() && issued.subscriptionUrl.startsWith("http")) {
+    if (issued) {
       try {
-        const verb = issued.renewed ? "Ключ продлён" : "Ключ готов";
-        await sendMail(
-          issued.email,
-          verb,
-          `${verb}\n\n${issued.label} действует до ${issued.expires}.\nСсылка подписки:\n${issued.subscriptionUrl}\n\nВставьте её в Hiddify, v2rayNG, Streisand или Nekobox.`,
-          `<p>${esc(verb)}.</p><p>${esc(issued.label)} действует до ${esc(issued.expires)}.</p><p><a href="${esc(issued.subscriptionUrl)}">${esc(issued.subscriptionUrl)}</a></p>`,
-        );
+        await deliverKeyMail(issued);
       } catch {
-        // The key is already saved.
+        console.error("key mail failed");
       }
     }
   } catch (error) {
@@ -2698,3 +2758,4 @@ openSqlite();
 await importPostgres();
 await ensureCatalog(sql);
 server.listen(PORT, BIND);
+startReminders();
