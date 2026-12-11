@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LotVPN</title>
   <link rel="icon" href="/favicon.svg">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700;800&display=swap">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700;800&family=Manrope:wght@600;700;800&display=swap">
   <style>
     :root {
       --bg: #f6f7fb;
@@ -693,10 +693,302 @@
       .card, .tariff { padding: 20px; }
       .site-footer .wrap { gap: 24px; padding: 40px 0 36px; }
     }
+
+    body.home {
+      background:
+        radial-gradient(520px 520px at 28% -10%, rgba(240, 220, 229, .85), transparent 70%),
+        radial-gradient(440px 440px at -8% 22%, rgba(240, 220, 229, .7), transparent 70%),
+        linear-gradient(180deg, #fdf6f9 0%, #f9eff3 100%);
+      color: #29252b;
+    }
+    body.home .lot-ball { display: block; }
+    .lot-ball {
+      display: none;
+      position: fixed;
+      right: -6%;
+      top: 50%;
+      width: min(560px, 78vw);
+      height: min(560px, 78vw);
+      margin-top: calc(min(560px, 78vw) / -2);
+      pointer-events: none;
+      z-index: 0;
+    }
+    .lot-ball-spin { transform-origin: 250px 250px; transform-box: view-box; animation: lot-spin 60s linear infinite; }
+    @keyframes lot-spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) {
+      .lot-ball-spin { animation: none; }
+    }
+    @media (max-width: 700px) {
+      .lot-ball { width: 220px; height: 220px; right: -48px; opacity: .55; margin-top: -110px; }
+    }
+    body.home .topbar,
+    body.home #view,
+    body.home .site-footer { position: relative; z-index: 1; }
+    body.home .topbar {
+      background: transparent;
+      border-bottom: 0;
+      backdrop-filter: none;
+    }
+    body.home .logo {
+      background: none;
+      -webkit-text-fill-color: #29252b;
+      color: #29252b;
+      font-family: Manrope, "Golos Text", sans-serif;
+      font-size: 26px;
+    }
+    body.home .logo-mark {
+      color: #a94f79;
+      -webkit-text-fill-color: #a94f79;
+    }
+    body.home .doc-links a { color: #635b66; font-size: 12px; }
+    body.home .doc-links a:hover { color: #a94f79; }
+    body.home .nav .btn {
+      background: #a94f79;
+      color: #fff;
+      border: 0;
+      border-radius: 999px;
+      box-shadow: 0 6px 16px rgba(169, 79, 121, .25);
+    }
+    body.home .nav .btn:hover { background: #8e3d63; }
+    body.home .nav .ghost {
+      background: rgba(255, 255, 255, .9);
+      color: #29252b;
+      border: 1px solid #f0dce5;
+      border-radius: 999px;
+    }
+    body.home .home-hero { padding: 48px 0 28px; }
+    body.home .home-hero h1 {
+      max-width: 16ch;
+      font-family: Manrope, "Golos Text", sans-serif;
+      font-size: clamp(34px, 5vw, 54px);
+      line-height: 1.08;
+      font-weight: 800;
+    }
+    body.home .home-hero h1 span { color: #a94f79; }
+    body.home .home-kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin: 0 0 16px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(240, 220, 229, .9);
+      color: #a94f79;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    body.home .home-kicker i { width: 6px; height: 6px; border-radius: 50%; background: #a94f79; }
+    body.home .home-hero .lede { max-width: 46ch; color: #635b66; font-size: 16px; }
+    body.home .home-block { padding: 18px 0; }
+    body.home .home-block h2 {
+      font-family: Manrope, "Golos Text", sans-serif;
+      font-size: clamp(24px, 3vw, 32px);
+      font-weight: 800;
+    }
+    body.home .home-block h2 span { color: #a94f79; }
+    body.home .step-card,
+    body.home .ready,
+    body.home .know .step-card {
+      background: rgba(255, 255, 255, .84);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(240, 220, 229, .92);
+      box-shadow: 0 10px 30px -10px rgba(169, 79, 121, .12);
+      border-radius: 18px;
+    }
+    body.home .step-card h3 { font-size: 15px; }
+    body.home .ready { padding: 14px 16px; }
+    body.home .ready a { color: #a94f79; font-weight: 700; }
+    body.home .hero-actions .btn,
+    body.home #steps .btn {
+      background: #a94f79;
+      color: #fff;
+      border: 0;
+      border-radius: 999px;
+      box-shadow: 0 8px 18px rgba(169, 79, 121, .25);
+    }
+    body.home .hero-actions .btn:hover,
+    body.home #steps .btn:hover { background: #8e3d63; }
+    body.home .hero-actions .ghost,
+    body.home #steps .ghost {
+      background: rgba(255, 255, 255, .92);
+      color: #29252b;
+      border: 1px solid #f0dce5;
+      border-radius: 999px;
+    }
+    body.home .tariff {
+      background: rgba(255, 255, 255, .88);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(240, 220, 229, .95);
+      border-radius: 20px;
+      box-shadow: 0 14px 36px -12px rgba(169, 79, 121, .14);
+      padding: 22px;
+    }
+    body.home .tariff.popular {
+      background: rgba(255, 255, 255, .95);
+      border: 1.5px solid rgba(169, 79, 121, .42);
+      box-shadow: 0 20px 48px -12px rgba(169, 79, 121, .24);
+    }
+    body.home .tariff .price {
+      background: none;
+      -webkit-text-fill-color: #29252b;
+      color: #29252b;
+      font-size: 34px;
+    }
+    body.home .tariff .badge {
+      position: absolute;
+      top: -12px;
+      left: 50%;
+      transform: translateX(-50%);
+      align-self: center;
+      background: #c96f98;
+    }
+    body.home .tariff .btn {
+      margin-top: auto;
+      background: #fdf6f9;
+      color: #a94f79;
+      border: 1px solid rgba(201, 111, 152, .45);
+      border-radius: 999px;
+      box-shadow: none;
+    }
+    body.home .tariff .btn:hover { background: #f0dce5; }
+    body.home .tariff.popular .btn {
+      background: #a94f79;
+      color: #fff;
+      border: 0;
+      box-shadow: 0 8px 16px rgba(169, 79, 121, .25);
+    }
+    body.home .tariff.popular .btn:hover { background: #8e3d63; }
+    body.home .site-footer {
+      background: #4a3346;
+      color: rgba(255, 255, 255, .9);
+      border-radius: 28px 28px 0 0;
+      margin-top: 12px;
+    }
+    body.home .site-footer h2,
+    body.home .site-footer a { color: #fff; }
+    body.home .site-footer p,
+    body.home .site-footer a { color: rgba(240, 220, 229, .86); }
+    body.home .site-footer h2 { color: #fff; font-size: 16px; }
+    body.home .site-footer::before { display: none; }
+    body.home .site-footer p { font-size: 13px; }
+    body.home h1,
+    body.home h2,
+    body.home h3 { color: #29252b; }
+    body.home .muted { color: #635b66; }
+    body.home .topbar-inner {
+      grid-template-columns: auto 1fr auto;
+      grid-template-areas: "brand docs actions";
+      min-height: 72px;
+      column-gap: 24px;
+    }
+    body.home .doc-links { justify-content: flex-end; }
+    body.home .nav .btn,
+    body.home .nav .ghost { padding: 8px 16px; }
+    body.home .hero-actions .btn,
+    body.home .hero-actions .ghost,
+    body.home #steps .btn,
+    body.home #steps .ghost { padding: 14px 26px; font-size: 14px; }
+    body.home .step-card {
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+      padding: 20px;
+    }
+    body.home .step-card:hover { border-color: rgba(169, 79, 121, .35); }
+    body.home .step-no {
+      width: 40px;
+      height: 40px;
+      background: #f0dce5;
+      color: #c96f98;
+      font-size: 15px;
+    }
+    body.home .step-card h3 { display: block; }
+    body.home .ready { display: flex; align-items: flex-start; gap: 12px; }
+    body.home .ready::before {
+      content: "i";
+      flex: 0 0 auto;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: #c96f98;
+      color: #fff;
+      font-weight: 800;
+      font-size: 13px;
+      display: grid;
+      place-items: center;
+    }
+    body.home .know { grid-template-columns: repeat(4, 1fr); }
+    body.home .know .step-card { display: block; padding: 16px; }
+    body.home .tariffs { padding-top: 18px; }
+    body.home .tariff.popular { transform: translateY(-8px); }
+    body.home .features li::before {
+      content: "✓";
+      display: grid;
+      place-items: center;
+      top: 1px;
+      background: #f0dce5;
+      color: #c96f98;
+      box-shadow: none;
+      font-size: 10px;
+      font-weight: 800;
+    }
+    @media (max-width: 960px) {
+      body.home .know { grid-template-columns: 1fr 1fr; }
+      body.home .topbar-inner {
+        grid-template-columns: 1fr;
+        grid-template-areas: "brand" "actions" "docs";
+      }
+      body.home .tariff.popular { transform: none; }
+    }
+    @media (max-width: 600px) {
+      body.home .know { grid-template-columns: 1fr; }
+      body.home .hero-actions .btn,
+      body.home .hero-actions .ghost,
+      body.home #steps .btn,
+      body.home #steps .ghost { width: 100%; }
+    }
   </style>
 </head>
 <body>
-  <header class="topbar"><div class="wrap topbar-inner"><a class="logo" href="/">LotVPN</a><nav class="doc-links" aria-label="Документы"><a href="/privacy">Политика конфиденциальности</a><a href="/terms">Пользовательское соглашение</a></nav><nav class="nav" id="nav"></nav></div></header>
+  <div class="lot-ball" aria-hidden="true">
+    <svg viewBox="0 0 500 500" width="100%" height="100%">
+      <defs>
+        <radialGradient id="lotBallSphere" cx="35%" cy="30%" r="72%">
+          <stop offset="0%" stop-color="#FCE8F1" />
+          <stop offset="38%" stop-color="#F2BFD6" />
+          <stop offset="76%" stop-color="#E094B5" />
+          <stop offset="100%" stop-color="#C67196" />
+        </radialGradient>
+        <pattern id="lotPebble" width="9" height="9" patternUnits="userSpaceOnUse">
+          <circle cx="2.5" cy="2.5" r="0.8" fill="#A94F79" fill-opacity="0.16" />
+          <circle cx="7" cy="7" r="0.8" fill="#FFFFFF" fill-opacity="0.24" />
+        </pattern>
+        <clipPath id="lotBallClip"><circle cx="250" cy="250" r="246" /></clipPath>
+      </defs>
+      <circle cx="250" cy="250" r="246" fill="url(#lotBallSphere)" />
+      <circle cx="250" cy="250" r="246" fill="url(#lotPebble)" />
+      <g clip-path="url(#lotBallClip)">
+        <g class="lot-ball-spin" stroke-linecap="round" fill="none">
+          <g stroke="#FCE8F1" stroke-width="6" stroke-opacity="0.45">
+            <line x1="252" y1="-10" x2="252" y2="510" />
+            <line x1="-10" y1="252" x2="510" y2="252" />
+            <path d="M 92 32 C 208 156, 208 344, 92 468" />
+            <path d="M 412 32 C 296 156, 296 344, 412 468" />
+          </g>
+          <g stroke="#A94F79" stroke-width="4.5" stroke-opacity="0.58">
+            <line x1="250" y1="-10" x2="250" y2="510" />
+            <line x1="-10" y1="250" x2="510" y2="250" />
+            <path d="M 90 30 C 206 156, 206 344, 90 470" />
+            <path d="M 410 30 C 294 156, 294 344, 410 470" />
+          </g>
+        </g>
+      </g>
+      <circle cx="250" cy="250" r="245" fill="none" stroke="#C96F98" stroke-opacity="0.2" stroke-width="2" />
+    </svg>
+  </div>
+  <header class="topbar"><div class="wrap topbar-inner"><a class="logo" href="/">Lot<span class="logo-mark">VPN</span></a><nav class="doc-links" aria-label="Документы"><a href="/privacy">Политика конфиденциальности</a><a href="/terms">Пользовательское соглашение</a></nav><nav class="nav" id="nav"></nav></div></header>
   <main id="view"></main>
   <footer class="site-footer"><div class="wrap">
     <div><h2>LotVPN</h2><p>Подписка на ключ для телефона и компьютера. На сайте указаны срок, цена и лимит в 4 устройства. Оплата проходит через Platega, ключ остаётся в кабинете.</p></div>
@@ -706,18 +998,30 @@
   </div></footer>
 
   <template id="tpl-home">
-    <section class="hero-band"><div class="wrap hero-intro">
-      <h1>Как получить VPN?</h1>
+    <section class="home-hero"><div class="wrap">
+      <p class="home-kicker"><i></i>Быстрый и стабильный доступ</p>
+      <h1>LotVPN — проводник, который <span>всегда на связи</span></h1>
+      <p class="lede">Стабильное соединение без лишних настроек. Ключ появляется в кабинете после оплаты и добавляется в Happ или Incy.</p>
+      <div class="hero-actions"><a class="btn" href="#tariffs">Подключить VPN →</a><a class="ghost" href="#steps">Подробнее о сервисе</a></div>
+    </div></section>
+    <section id="steps" class="home-block"><div class="wrap">
+      <h2>Как получить <span>VPN?</span></h2>
       <p class="lede">Всего 3 простых шага:</p>
       <div class="steps">
-        <article class="step-card"><h3><span class="step-no">1.</span>Выберите срок подписки</h3><p class="muted">Выберите, на какой срок хотите подключить VPN.</p></article>
-        <article class="step-card"><h3><span class="step-no">2.</span>Укажите свою электронную почту</h3><p class="muted">Введите действующий адрес почты. На него будет привязан ваш личный кабинет и VPN-подписка.</p></article>
-        <article class="step-card"><h3><span class="step-no">3.</span>Оплатите подписку</h3><p class="muted">Нажмите кнопку оплаты и завершите платёж через Platega.</p></article>
+        <article class="step-card"><span class="step-no">1</span><div><h3>Выберите срок подписки</h3><p class="muted">Выберите, на какой срок хотите подключить VPN.</p></div></article>
+        <article class="step-card"><span class="step-no">2</span><div><h3>Укажите свою электронную почту</h3><p class="muted">Введите действующий адрес почты. На него будет привязан ваш личный кабинет и VPN-подписка.</p></div></article>
+        <article class="step-card"><span class="step-no">3</span><div><h3>Оплатите подписку</h3><p class="muted">Нажмите кнопку оплаты и завершите платёж через Platega.</p></div></article>
       </div>
       <p class="ready">Готово! После оплаты ваш VPN-ключ появится в личном кабинете. Как добавить его в приложение — в <a href="/setup">инструкции для Happ и Incy</a>.</p>
-      <div class="hero-actions"><a class="btn" href="#tariffs">Выбрать срок подписки</a><a class="ghost" id="cabinet-link" href="/login">Открыть личный кабинет</a></div>
+      <div class="hero-actions"><a class="btn" href="#tariffs">Выбрать срок подписки →</a><a class="ghost" id="cabinet-link" href="/login">Открыть личный кабинет</a></div>
       <p class="notice" id="notice" hidden></p>
-      <section id="tariffs"><h2>Цены и тарифы</h2><p class="muted">Выберите подходящий период.</p><div class="tariffs" id="tariff-list"></div></section>
+    </div></section>
+    <section id="tariffs" class="home-block"><div class="wrap">
+      <h2>Цены и тарифы</h2>
+      <p class="muted">Выберите подходящий период.</p>
+      <div class="tariffs" id="tariff-list"></div>
+    </div></section>
+    <section class="home-block"><div class="wrap">
       <h2>Что важно знать?</h2>
       <div class="know">
         <article class="step-card"><h3>До 4 устройств</h3><p class="muted">Одну подписку можно использовать одновременно на 4 устройствах.</p></article>
@@ -1087,7 +1391,7 @@
 
     function tariffCard(plan, index, total, href) {
       const article = el("article", `tariff${total >= 3 && index === 1 ? " popular" : ""}`);
-      if (total >= 3 && index === 1) article.append(el("span", "badge", "Обычно берут"));
+      if (total >= 3 && index === 1) article.append(el("span", "badge", "★ Популярный"));
       article.append(el("h3", "", plan.title), el("p", "price", rub(plan.priceRub)));
       const list = el("ul", "features");
       list.append(
@@ -1819,6 +2123,7 @@
       const me = (await api("/api/me")).data || {};
       drawNav(me);
       const path = location.pathname;
+      document.body.classList.toggle("home", path === "/");
       const pay = path.match(/^\/pay\/([a-f0-9]{32})$/);
       if (path === "/") return showHome(me);
       if (path === "/login") return showLogin(me);
