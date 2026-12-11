@@ -456,6 +456,11 @@ function loginFrom() {
   return domain ? `LotVPN <noreply@${domain}>` : "";
 }
 
+function cabinetUrl() {
+  const host = cleanDomain(env("SITE_HOST")) || mailDomain();
+  return host ? `https://${host}/cabinet` : "";
+}
+
 function sendPhpMail({ to, subject, text, from, html = "", qr }) {
   return new Promise((resolve, reject) => {
     const args = [];
@@ -2152,10 +2157,15 @@ async function deliverExpiryMail(row) {
   const expires = formatDate(row.expires_at);
   const left = Math.max(1, Math.ceil((new Date(row.expires_at).getTime() - Date.now()) / DAY));
   const link = String(row.subscription_url || "");
+  const cabinet = cabinetUrl();
   const linkText = link.startsWith("http") ? `\n\nСсылка подписки:\n${link}` : "";
-  const text = `Подписка LotVPN заканчивается ${expires}. Осталось ${left} дн.\n\nПродлите её в кабинете, чтобы ключ не отключился.${linkText}`;
+  const cabinetText = cabinet ? `\n\nПродлите её в личном кабинете:\n${cabinet}` : "\n\nПродлите её в личном кабинете, чтобы ключ не отключился.";
+  const text = `Подписка LotVPN заканчивается ${expires}. Осталось ${left} дн.${cabinetText}${linkText}`;
   const image = link.startsWith("http") ? `<p><img src="cid:qr@lotvknp.top" alt="QR-код подписки" width="280" height="280"></p>` : "";
-  const html = `<div style="font-family:sans-serif;color:#111"><p>Подписка заканчивается <b>${esc(expires)}</b>. Осталось ${left} дн.</p><p>Продлите её в кабинете, чтобы ключ не отключился.</p>${link.startsWith("http") ? `<p><a href="${esc(link)}">${esc(link)}</a></p>${image}` : ""}</div>`;
+  const cabinetHtml = cabinet
+    ? `<p>Продлите её в личном кабинете, чтобы ключ не отключился.</p><p><a href="${esc(cabinet)}" style="display:inline-block;background:#a94f79;color:#ffffff;text-decoration:none;font-weight:700;padding:12px 18px;border-radius:999px">Открыть личный кабинет</a></p>`
+    : `<p>Продлите её в личном кабинете, чтобы ключ не отключился.</p>`;
+  const html = `<div style="font-family:sans-serif;color:#111"><p>Подписка заканчивается <b>${esc(expires)}</b>. Осталось ${left} дн.</p>${cabinetHtml}${link.startsWith("http") ? `<p><a href="${esc(link)}">${esc(link)}</a></p>${image}` : ""}</div>`;
   const qr = link.startsWith("http") ? await QRCode.toBuffer(link, { width: 280, margin: 1, color: { dark: "#14352c", light: "#ffffff" } }) : null;
   await sendPhpMail({ to: row.email, subject: "Подписка LotVPN заканчивается", text, from, html, qr });
   return true;
