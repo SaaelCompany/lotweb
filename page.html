@@ -704,13 +704,14 @@
       color: #29252b;
     }
     .lot-ball {
+      --ball: min(520px, 46vw);
       display: block;
       position: fixed;
-      right: -6%;
       top: 50%;
-      width: min(560px, 78vw);
-      height: min(560px, 78vw);
-      margin-top: calc(min(560px, 78vw) / -2);
+      right: max(16px, calc((100vw - 1080px) / 2 - 160px));
+      width: var(--ball);
+      height: var(--ball);
+      margin-top: calc(var(--ball) / -2);
       pointer-events: none;
       z-index: 0;
     }
