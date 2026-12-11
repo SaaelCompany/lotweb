@@ -2607,8 +2607,8 @@ async function handle(req, res) {
   const url = new URL(req.url || "/", "http://localhost");
   const path = url.pathname;
   if (req.method === "HEAD") req.method = "GET";
-  if (req.method === "GET" && path === "/favicon.svg") {
-    send(res, 200, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#0b57d0"/><path d="M8 16h16M16 8v16" stroke="#fff" stroke-width="2"/></svg>`, { "content-type": "image/svg+xml" });
+  if (req.method === "GET" && (path === "/favicon.png" || path === "/favicon.ico" || path === "/favicon.svg")) {
+    send(res, 200, readFileSync(join(root, "favicon.png")), { "content-type": "image/png" });
     return;
   }
   if (req.method === "POST" && path === "/api/platega/callback") {
