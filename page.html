@@ -3,33 +3,34 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>LotVPN</title>
-  <link rel="icon" href="/favicon.svg">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700;800&display=swap">
+  <title>LotVPN — проводник, который всегда на связи</title>
+  <link rel="icon" href="/favicon.png" type="image/png">
+  <link rel="apple-touch-icon" href="/favicon.png">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700;800&family=Manrope:wght@600;700;800&display=swap">
   <style>
     :root {
-      --bg: #f6f7fb;
-      --bg-soft: #eef0f7;
-      --ink: #0f172a;
-      --ink-2: #334155;
-      --muted: #64748b;
-      --line: #e5e7eb;
-      --line-strong: #cbd5e1;
-      --card: #ffffff;
-      --primary: #6366f1;
-      --primary-2: #8b5cf6;
-      --primary-soft: #eef2ff;
+      --bg: #f9eff3;
+      --bg-soft: #f0dce5;
+      --ink: #29252b;
+      --ink-2: #3d3640;
+      --muted: #635b66;
+      --line: #f0dce5;
+      --line-strong: #e4c9d6;
+      --card: rgba(255, 255, 255, .88);
+      --primary: #a94f79;
+      --primary-2: #c96f98;
+      --primary-soft: #f0dce5;
       --clay: #dc2626;
       --clay-bg: #fef2f2;
       --ok: #059669;
       --ok-bg: #ecfdf5;
-      --gradient: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+      --gradient: linear-gradient(135deg, #a94f79 0%, #c96f98 100%);
       --radius: 12px;
       --radius-lg: 18px;
-      --shadow-xs: 0 1px 2px rgba(15,23,42,.04);
-      --shadow-sm: 0 2px 8px rgba(15,23,42,.05);
-      --shadow-md: 0 10px 24px -8px rgba(15,23,42,.12);
-      --shadow-lg: 0 24px 48px -16px rgba(99,102,241,.28);
+      --shadow-xs: 0 1px 2px rgba(74, 51, 70, .04);
+      --shadow-sm: 0 2px 8px rgba(74, 51, 70, .06);
+      --shadow-md: 0 10px 24px -8px rgba(169, 79, 121, .16);
+      --shadow-lg: 0 24px 48px -16px rgba(169, 79, 121, .28);
     }
 
     * { box-sizing: border-box; }
@@ -41,54 +42,54 @@
       min-height: 100vh;
       color: var(--ink);
       background:
-        radial-gradient(ellipse 900px 500px at 50% -10%, rgba(99,102,241,.08), transparent 70%),
-        var(--bg);
+        radial-gradient(520px 520px at 28% -10%, rgba(240, 220, 229, .85), transparent 70%),
+        radial-gradient(440px 440px at -8% 22%, rgba(240, 220, 229, .7), transparent 70%),
+        linear-gradient(180deg, #fdf6f9 0%, #f9eff3 100%);
       font-family: "Golos Text", "Segoe UI", system-ui, sans-serif;
-      line-height: 1.55;
+      line-height: 1.45;
       -webkit-font-smoothing: antialiased;
     }
 
     a { color: inherit; }
     button, input, textarea, select { font: inherit; color: inherit; }
     h1, h2, h3 { margin: 0; font-weight: 700; letter-spacing: -0.02em; color: var(--ink); }
-    h1 { font-size: 34px; line-height: 1.2; }
-    h2 { font-size: 20px; }
+    h1 { font-size: 26px; line-height: 1.2; }
+    h2 { font-size: 18px; }
 
     .wrap { width: min(1080px, calc(100% - 32px)); margin: 0 auto; }
-    .section { padding: 44px 0 12px; }
+    #view { position: relative; z-index: 1; }
+    .section { padding: 22px 0 8px; }
+    .auth-page { display: flex; justify-content: center; }
+    .auth-page .card { width: min(380px, 100%); }
 
     /* ---------- Header ---------- */
     .topbar {
-      position: sticky;
-      top: 0;
-      z-index: 50;
-      background: rgba(255,255,255,.82);
-      backdrop-filter: saturate(180%) blur(14px);
-      -webkit-backdrop-filter: saturate(180%) blur(14px);
-      border-bottom: 1px solid var(--line);
+      position: relative;
+      z-index: 1;
+      background: transparent;
+      border-bottom: 0;
     }
     .topbar-inner {
       display: grid;
-      grid-template-columns: 1fr auto;
-      grid-template-areas: "brand actions" "docs docs";
+      grid-template-columns: auto 1fr auto;
+      grid-template-areas: "brand docs actions";
       align-items: center;
-      column-gap: 16px;
-      row-gap: 2px;
-      min-height: 64px;
-      padding: 12px 0 10px;
+      column-gap: 24px;
+      row-gap: 8px;
+      min-height: 72px;
+      padding: 8px 0;
     }
     .logo {
       grid-area: brand;
       text-decoration: none;
       font-weight: 800;
-      font-size: 20px;
+      font-size: 26px;
       letter-spacing: -0.03em;
-      background: var(--gradient);
-      -webkit-background-clip: text;
-      background-clip: text;
-      -webkit-text-fill-color: transparent;
+      color: #29252b;
+      font-family: Manrope, "Golos Text", sans-serif;
     }
-    .doc-links { grid-area: docs; display: flex; align-items: center; gap: 20px; }
+    .logo-mark { color: #a94f79; }
+    .doc-links { grid-area: docs; display: flex; align-items: center; justify-content: flex-end; gap: 20px; }
     .doc-links a {
       color: var(--muted);
       font-size: 14px;
@@ -144,9 +145,9 @@
       background: radial-gradient(circle, rgba(6,182,212,.10), transparent 65%);
       pointer-events: none;
     }
-    .hero-intro { position: relative; padding: 56px 0 64px; }
+    .hero-intro { position: relative; padding: 28px 0 32px; }
     .hero-intro h1 {
-      font-size: 38px;
+      font-size: 28px;
       letter-spacing: -0.03em;
       background: linear-gradient(120deg, #0f172a 0%, #4f46e5 100%);
       -webkit-background-clip: text;
@@ -156,13 +157,13 @@
     .hero-intro .lede {
       margin: 10px 0 0;
       color: var(--muted);
-      font-size: 17px;
+      font-size: 15px;
     }
     .lede {
       margin: 12px 0 0;
       max-width: 520px;
       color: var(--muted);
-      font-size: 17px;
+      font-size: 15px;
     }
 
     .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 20px; }
@@ -232,48 +233,47 @@
     }
     .ready a:hover { border-bottom-color: var(--primary); }
 
-    .hero-intro h2 { margin-top: 40px; font-size: 22px; }
+    .hero-intro h2 { margin-top: 24px; font-size: 20px; }
     .hero-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
 
     /* ---------- Buttons ---------- */
     .btn, .ghost, .lime {
-      border-radius: 10px;
-      padding: 11px 18px;
+      border-radius: 999px;
+      padding: 12px 18px;
       cursor: pointer;
       text-decoration: none;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       font-weight: 600;
-      font-size: 15px;
+      font-size: 14px;
       transition: transform .15s ease, box-shadow .2s ease, background .2s ease, border-color .2s ease, color .2s ease;
       border: none;
       white-space: nowrap;
     }
     .btn, .lime {
-      background: var(--gradient);
-      background-size: 160% 160%;
-      background-position: 0% 0%;
+      background: #a94f79;
       color: #fff;
-      box-shadow: 0 4px 14px -4px rgba(99,102,241,.5);
+      box-shadow: 0 6px 16px rgba(169, 79, 121, .25);
     }
     .btn:hover, .lime:hover {
       transform: translateY(-1px);
-      box-shadow: 0 10px 24px -8px rgba(99,102,241,.6);
-      background-position: 100% 0%;
+      background: #8e3d63;
+      box-shadow: 0 10px 24px -8px rgba(169, 79, 121, .45);
     }
     .btn:active, .lime:active { transform: translateY(0); }
     .ghost {
-      background: #fff;
-      color: var(--ink);
-      border: 1px solid var(--line-strong);
+      background: rgba(255, 255, 255, .92);
+      color: #29252b;
+      border: 1px solid #f0dce5;
     }
     .ghost:hover {
-      border-color: var(--primary);
-      color: var(--primary);
-      background: var(--primary-soft);
+      border-color: #c96f98;
+      color: #a94f79;
+      background: #fff;
       transform: translateY(-1px);
     }
+    .nav .btn, .nav .ghost { padding: 8px 16px; }
     .full { width: 100%; margin-top: auto; }
 
     /* ---------- Forms ---------- */
@@ -290,14 +290,14 @@
       border: 1px solid var(--line-strong);
       background: #fff;
       border-radius: 10px;
-      padding: 11px 14px;
-      font-size: 15px;
+      padding: 8px 12px;
+      font-size: 14px;
       transition: border-color .15s ease, box-shadow .15s ease;
     }
     input:focus, textarea:focus, select:focus {
       outline: none;
       border-color: var(--primary);
-      box-shadow: 0 0 0 4px rgba(99,102,241,.15);
+      box-shadow: 0 0 0 4px rgba(169, 79, 121, .16);
     }
     textarea {
       min-height: 80px;
@@ -335,11 +335,13 @@
 
     /* ---------- Cards ---------- */
     .card {
-      background: var(--card);
-      border: 1px solid var(--line);
-      border-radius: var(--radius-lg);
-      padding: 24px;
-      box-shadow: var(--shadow-xs);
+      background: rgba(255, 255, 255, .88);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(240, 220, 229, .95);
+      border-radius: 20px;
+      padding: 22px;
+      box-shadow: 0 14px 36px -12px rgba(169, 79, 121, .14);
     }
     .card.stack { gap: 16px; }
 
@@ -355,7 +357,7 @@
       background: #fff;
       border: 1px solid var(--line);
       border-radius: var(--radius-lg);
-      padding: 24px;
+      padding: 16px;
       display: flex;
       flex-direction: column;
       gap: 10px;
@@ -391,15 +393,12 @@
       letter-spacing: .01em;
     }
     .price {
-      font-size: 38px;
+      font-size: 34px;
       font-weight: 800;
       letter-spacing: -0.03em;
       margin: 4px 0;
       line-height: 1.05;
-      background: linear-gradient(135deg, #0f172a 20%, #4f46e5 100%);
-      -webkit-background-clip: text;
-      background-clip: text;
-      -webkit-text-fill-color: transparent;
+      color: #29252b;
     }
     .features {
       margin: 6px 0 0;
@@ -414,14 +413,20 @@
     .features li { position: relative; padding-left: 22px; }
     .features li::before {
       content: "";
+      content: "✓";
       position: absolute;
       left: 0;
-      top: 6px;
+      top: 1px;
       width: 14px;
       height: 14px;
       border-radius: 50%;
-      background: var(--primary-soft);
-      box-shadow: inset 0 0 0 2px var(--primary);
+      display: grid;
+      place-items: center;
+      background: #f0dce5;
+      color: #c96f98;
+      box-shadow: none;
+      font-size: 10px;
+      font-weight: 800;
     }
 
     /* ---------- Orders / keys ---------- */
@@ -431,22 +436,26 @@
       justify-content: space-between;
       gap: 16px;
       align-items: center;
-      background: #fff;
-      border: 1px solid var(--line);
-      border-radius: var(--radius);
+      background: rgba(255, 255, 255, .88);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(240, 220, 229, .95);
+      border-radius: 16px;
       padding: 16px 18px;
-      box-shadow: var(--shadow-xs);
+      box-shadow: 0 10px 30px -10px rgba(169, 79, 121, .12);
     }
     .order-line strong { font-weight: 700; }
     .order-line .muted { font-size: 14px; margin-top: 4px; }
 
     .keys { display: grid; gap: 14px; margin-top: 14px; }
     .key {
-      background: #fff;
-      border: 1px solid var(--line);
-      border-radius: var(--radius-lg);
-      padding: 22px;
-      box-shadow: var(--shadow-xs);
+      background: rgba(255, 255, 255, .88);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(240, 220, 229, .95);
+      border-radius: 18px;
+      padding: 16px;
+      box-shadow: 0 10px 30px -10px rgba(169, 79, 121, .12);
       transition: box-shadow .2s ease, border-color .2s ease;
     }
     .key:hover { box-shadow: var(--shadow-sm); border-color: var(--line-strong); }
@@ -458,6 +467,7 @@
       margin-bottom: 8px;
     }
     .key-head h3 { font-size: 17px; }
+    .backup-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
     .pill {
       border-radius: 999px;
       padding: 4px 10px;
@@ -484,9 +494,11 @@
       text-align: left;
       padding: 18px;
       cursor: pointer;
-      background: #fff;
-      border: 1px solid var(--line);
-      border-radius: var(--radius);
+      background: rgba(255, 255, 255, .9);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(240, 220, 229, .95);
+      border-radius: 16px;
       transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease;
       display: flex;
       flex-direction: column;
@@ -494,8 +506,8 @@
       font: inherit;
     }
     .plan:hover {
-      border-color: var(--primary);
-      box-shadow: 0 12px 24px -12px rgba(99,102,241,.35);
+      border-color: #a94f79;
+      box-shadow: 0 12px 24px -12px rgba(169, 79, 121, .35);
       transform: translateY(-2px);
     }
     .plan strong {
@@ -520,16 +532,37 @@
       box-shadow: var(--shadow-xs);
     }
     .admin-row .error { grid-column: 1 / -1; }
+    .settings-card { display:grid; gap:12px; margin:12px 0 28px; }
+    .settings-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+    .meter { height:8px; border-radius:99px; background:#e5e7eb; overflow:hidden; }
+    .meter span { display:block; height:100%; background:linear-gradient(135deg, #a94f79, #c96f98); }
+    .panel-count { font-weight:700; }
     .check { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
     .check input { width: auto; accent-color: var(--primary); }
+    .admin-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 6px; }
+    .admin-tab {
+      border: 1px solid var(--line-strong);
+      background: #fff;
+      border-radius: 999px;
+      padding: 8px 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .admin-tab[aria-selected="true"] {
+      background: var(--gradient);
+      color: #fff;
+      border-color: transparent;
+    }
 
     /* ---------- Docs ---------- */
     .doc {
-      background: #fff;
-      border: 1px solid var(--line);
-      border-radius: var(--radius-lg);
+      background: rgba(255, 255, 255, .88);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(240, 220, 229, .95);
+      border-radius: 20px;
       padding: 32px;
-      box-shadow: var(--shadow-xs);
+      box-shadow: 0 14px 36px -12px rgba(169, 79, 121, .14);
       margin-top: 18px;
     }
     .doc h2 { margin: 28px 0 10px; font-size: 19px; }
@@ -557,25 +590,61 @@
       color: var(--primary);
     }
 
+    .board {
+      margin-top: 12px;
+      background: #111217;
+      border: 1px solid #2c3235;
+      border-radius: 8px;
+      padding: 10px;
+      color: #ccccdc;
+    }
+    .g-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 2px 4px 10px; }
+    .g-top strong { font-size: 14px; letter-spacing: .02em; }
+    .g-top span, .g-note { color: #8e8ea0; font-size: 12px; }
+    .g-stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+    .g-stat, .g-panel {
+      background: #181b1f;
+      border: 1px solid rgba(204,204,220,.12);
+      border-radius: 4px;
+      min-width: 0;
+    }
+    .g-stat { padding: 8px 10px 6px; }
+    .g-stat-title, .g-panel header {
+      color: #8e8ea0;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: .04em;
+      text-transform: uppercase;
+    }
+    .g-stat-value { margin-top: 2px; font-size: 28px; font-weight: 600; line-height: 1.1; letter-spacing: -0.03em; }
+    .g-stat svg, .g-chart { display: block; width: 100%; height: auto; }
+    .g-split { display: grid; grid-template-columns: 1.45fr .9fr; gap: 8px; margin-top: 8px; }
+    .g-panel header { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 8px 10px 0; text-transform: none; letter-spacing: 0; font-size: 13px; color: #ccccdc; font-weight: 500; }
+    .g-legend { display: flex; gap: 10px; color: #8e8ea0; font-size: 11px; font-weight: 500; }
+    .g-legend i { display: inline-block; width: 10px; height: 3px; margin-right: 4px; vertical-align: middle; border-radius: 2px; }
+    .g-body { padding: 4px 8px 8px; }
+    .g-gauge { margin-top: 8px; }
+    .g-page { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; font-size: 12px; }
+    .g-page span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .g-gauge b { font-variant-numeric: tabular-nums; }
+    .g-track { height: 10px; margin-top: 4px; border-radius: 2px; background: #2c3235; overflow: hidden; }
+    .g-track i { display: block; height: 100%; border-radius: 2px; }
+    .g-sub { margin-top: 2px; color: #8e8ea0; font-size: 11px; }
+    .g-log { display: grid; grid-template-columns: 92px 1fr; gap: 8px; padding: 5px 0; border-top: 1px solid rgba(204,204,220,.08); font-size: 12px; }
+    .g-log time { color: #8e8ea0; font-variant-numeric: tabular-nums; }
+    .g-empty { color: #8e8ea0; font-size: 12px; margin: 8px 0; }
+
     /* ---------- Footer ---------- */
     .site-footer {
-      background: #0b1120;
-      color: #94a3b8;
-      margin-top: 72px;
+      background: #4a3346;
+      color: rgba(240, 220, 229, .86);
+      margin-top: 12px;
       position: relative;
+      z-index: 1;
       overflow: hidden;
+      border-radius: 28px 28px 0 0;
     }
-    .site-footer::before {
-      content: "";
-      position: absolute;
-      top: -200px;
-      left: 50%;
-      transform: translateX(-50%);
-      width: 800px;
-      height: 400px;
-      background: radial-gradient(ellipse, rgba(99,102,241,.25), transparent 70%);
-      pointer-events: none;
-    }
+    .site-footer::before { display: none; }
     .site-footer .wrap {
       position: relative;
       display: grid;
@@ -592,19 +661,11 @@
     }
     .site-footer p { margin: 0 0 8px; font-size: 14px; line-height: 1.55; }
     .site-footer a {
-      color: #cbd5e1;
+      color: rgba(240, 220, 229, .86);
       text-decoration: none;
       transition: color .15s ease;
     }
     .site-footer a:hover { color: #fff; }
-    .approv {
-      grid-column: 1 / -1;
-      margin: 24px 0 0;
-      padding-top: 20px;
-      border-top: 1px solid rgba(255,255,255,.08);
-      color: #64748b;
-      font-size: 13px;
-    }
 
     /* ---------- Responsive ---------- */
     @media (max-width: 960px) {
@@ -612,9 +673,10 @@
       .site-footer .wrap {
         grid-template-columns: 1fr;
       }
-      .hero-intro .know { grid-template-columns: repeat(2, 1fr); }
-      .hero-intro h1 { font-size: 30px; }
-      .price { font-size: 32px; }
+      .hero-intro .know, .settings-grid, .g-stats { grid-template-columns: 1fr 1fr; }
+      .g-split { grid-template-columns: 1fr; }
+      .hero-intro h1 { font-size: 24px; }
+      .price { font-size: 26px; }
       .user { display: none; }
       .order-line { flex-direction: column; align-items: flex-start; }
       .topbar-inner {
@@ -628,53 +690,358 @@
     }
     @media (max-width: 600px) {
       .hero-intro .know { grid-template-columns: 1fr; }
-      .hero-intro { padding: 40px 0 44px; }
-      .hero-intro h1 { font-size: 26px; }
+      .hero-intro { padding: 24px 0 28px; }
+      .hero-intro h1 { font-size: 22px; }
       .doc { padding: 20px; }
       .card, .tariff { padding: 20px; }
       .site-footer .wrap { gap: 24px; padding: 40px 0 36px; }
     }
+
+    body.home {
+      background:
+        radial-gradient(520px 520px at 28% -10%, rgba(240, 220, 229, .85), transparent 70%),
+        radial-gradient(440px 440px at -8% 22%, rgba(240, 220, 229, .7), transparent 70%),
+        linear-gradient(180deg, #fdf6f9 0%, #f9eff3 100%);
+      color: #29252b;
+    }
+    .lot-ball {
+      --ball: min(520px, 46vw);
+      display: block;
+      position: fixed;
+      top: 50%;
+      right: max(16px, calc((100vw - 1080px) / 2 - 160px));
+      width: var(--ball);
+      height: var(--ball);
+      margin-top: calc(var(--ball) / -2);
+      pointer-events: none;
+      z-index: 0;
+    }
+    .lot-ball-spin { transform-origin: 250px 250px; transform-box: view-box; animation: lot-spin 60s linear infinite; }
+    @keyframes lot-spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) {
+      .lot-ball-spin { animation: none; }
+    }
+    @media (max-width: 700px) {
+      .lot-ball { width: 220px; height: 220px; right: -48px; opacity: .55; margin-top: -110px; }
+    }
+    body.home .topbar,
+    body.home #view,
+    body.home .site-footer { position: relative; z-index: 1; }
+    body.home .topbar {
+      background: transparent;
+      border-bottom: 0;
+      backdrop-filter: none;
+    }
+    body.home .logo {
+      background: none;
+      -webkit-text-fill-color: #29252b;
+      color: #29252b;
+      font-family: Manrope, "Golos Text", sans-serif;
+      font-size: 26px;
+    }
+    body.home .logo-mark {
+      color: #a94f79;
+      -webkit-text-fill-color: #a94f79;
+    }
+    body.home .doc-links a { color: #635b66; font-size: 12px; }
+    body.home .doc-links a:hover { color: #a94f79; }
+    body.home .nav .btn {
+      background: #a94f79;
+      color: #fff;
+      border: 0;
+      border-radius: 999px;
+      box-shadow: 0 6px 16px rgba(169, 79, 121, .25);
+    }
+    body.home .nav .btn:hover { background: #8e3d63; }
+    body.home .nav .ghost {
+      background: rgba(255, 255, 255, .9);
+      color: #29252b;
+      border: 1px solid #f0dce5;
+      border-radius: 999px;
+    }
+    body.home .home-hero { padding: 48px 0 28px; }
+    body.home .home-hero h1 {
+      max-width: 16ch;
+      font-family: Manrope, "Golos Text", sans-serif;
+      font-size: clamp(34px, 5vw, 54px);
+      line-height: 1.08;
+      font-weight: 800;
+    }
+    body.home .home-hero h1 span { color: #a94f79; font-weight: 800; }
+    body.home .home-kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin: 0 0 16px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(240, 220, 229, .9);
+      color: #a94f79;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    body.home .home-kicker i { width: 6px; height: 6px; border-radius: 50%; background: #a94f79; }
+    body.home .home-hero .lede { max-width: 46ch; color: #635b66; font-size: 16px; }
+    body.home .home-block { padding: 18px 0; }
+    body.home .home-block h2 {
+      font-family: Manrope, "Golos Text", sans-serif;
+      font-size: clamp(24px, 3vw, 32px);
+      font-weight: 800;
+    }
+    body.home .home-block h2 span { color: #a94f79; }
+    body.home .step-card,
+    body.home .ready,
+    body.home .know .step-card {
+      background: rgba(255, 255, 255, .84);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(240, 220, 229, .92);
+      box-shadow: 0 10px 30px -10px rgba(169, 79, 121, .12);
+      border-radius: 18px;
+    }
+    body.home .step-card h3 { font-size: 15px; }
+    body.home .ready { padding: 14px 16px; }
+    body.home .ready a { color: #a94f79; font-weight: 700; }
+    body.home .hero-actions .btn,
+    body.home #steps .btn {
+      background: #a94f79;
+      color: #fff;
+      border: 0;
+      border-radius: 999px;
+      box-shadow: 0 8px 18px rgba(169, 79, 121, .25);
+    }
+    body.home .hero-actions .btn:hover,
+    body.home #steps .btn:hover { background: #8e3d63; }
+    body.home .hero-actions .ghost,
+    body.home #steps .ghost {
+      background: rgba(255, 255, 255, .92);
+      color: #29252b;
+      border: 1px solid #f0dce5;
+      border-radius: 999px;
+    }
+    body.home .tariff {
+      background: rgba(255, 255, 255, .88);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(240, 220, 229, .95);
+      border-radius: 20px;
+      box-shadow: 0 14px 36px -12px rgba(169, 79, 121, .14);
+      padding: 22px;
+    }
+    body.home .tariff.popular {
+      background: rgba(255, 255, 255, .95);
+      border: 1.5px solid rgba(169, 79, 121, .42);
+      box-shadow: 0 20px 48px -12px rgba(169, 79, 121, .24);
+    }
+    body.home .tariff .price {
+      background: none;
+      -webkit-text-fill-color: #29252b;
+      color: #29252b;
+      font-size: 34px;
+    }
+    body.home .tariff .badge {
+      position: absolute;
+      top: -12px;
+      left: 50%;
+      transform: translateX(-50%);
+      align-self: center;
+      background: #c96f98;
+    }
+    body.home .tariff .btn {
+      margin-top: auto;
+      background: #fdf6f9;
+      color: #a94f79;
+      border: 1px solid rgba(201, 111, 152, .45);
+      border-radius: 999px;
+      box-shadow: none;
+    }
+    body.home .tariff .btn:hover { background: #f0dce5; }
+    body.home .tariff.popular .btn {
+      background: #a94f79;
+      color: #fff;
+      border: 0;
+      box-shadow: 0 8px 16px rgba(169, 79, 121, .25);
+    }
+    body.home .tariff.popular .btn:hover { background: #8e3d63; }
+    body.home .site-footer {
+      background: #4a3346;
+      color: rgba(255, 255, 255, .9);
+      border-radius: 28px 28px 0 0;
+      margin-top: 12px;
+    }
+    body.home .site-footer h2,
+    body.home .site-footer a { color: #fff; }
+    body.home .site-footer p,
+    body.home .site-footer a { color: rgba(240, 220, 229, .86); }
+    body.home .site-footer h2 { color: #fff; font-size: 16px; }
+    body.home .site-footer::before { display: none; }
+    body.home .site-footer p { font-size: 13px; }
+    body.home h1,
+    body.home h2,
+    body.home h3 { color: #29252b; }
+    body.home .muted { color: #635b66; }
+    body.home .topbar-inner {
+      grid-template-columns: auto 1fr auto;
+      grid-template-areas: "brand docs actions";
+      min-height: 72px;
+      column-gap: 24px;
+    }
+    body.home .doc-links { justify-content: flex-end; }
+    body.home .nav .btn,
+    body.home .nav .ghost { padding: 8px 16px; }
+    body.home .hero-actions .btn,
+    body.home .hero-actions .ghost,
+    body.home #steps .btn,
+    body.home #steps .ghost { padding: 14px 26px; font-size: 14px; }
+    body.home .step-card {
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+      padding: 20px;
+    }
+    body.home .step-card:hover { border-color: rgba(169, 79, 121, .35); }
+    body.home .step-no {
+      width: 40px;
+      height: 40px;
+      background: #f0dce5;
+      color: #c96f98;
+      font-size: 15px;
+    }
+    body.home .step-card h3 { display: block; }
+    body.home .ready { display: flex; align-items: flex-start; gap: 12px; }
+    body.home .ready::before {
+      content: "i";
+      flex: 0 0 auto;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: #c96f98;
+      color: #fff;
+      font-weight: 800;
+      font-size: 13px;
+      display: grid;
+      place-items: center;
+    }
+    body.home .know { grid-template-columns: repeat(4, 1fr); }
+    body.home .know .step-card { display: block; padding: 16px; }
+    body.home .tariffs { padding-top: 18px; }
+    body.home .tariff.popular { transform: translateY(-8px); }
+    body.home .features li::before {
+      content: "✓";
+      display: grid;
+      place-items: center;
+      top: 1px;
+      background: #f0dce5;
+      color: #c96f98;
+      box-shadow: none;
+      font-size: 10px;
+      font-weight: 800;
+    }
+    @media (max-width: 960px) {
+      body.home .know { grid-template-columns: 1fr 1fr; }
+      body.home .topbar-inner {
+        grid-template-columns: 1fr;
+        grid-template-areas: "brand" "actions" "docs";
+      }
+      body.home .tariff.popular { transform: none; }
+    }
+    @media (max-width: 600px) {
+      body.home .know { grid-template-columns: 1fr; }
+      body.home .hero-actions .btn,
+      body.home .hero-actions .ghost,
+      body.home #steps .btn,
+      body.home #steps .ghost { width: 100%; }
+    }
   </style>
 </head>
 <body>
-  <header class="topbar"><div class="wrap topbar-inner"><a class="logo" href="/">LotVPN</a><nav class="doc-links" aria-label="Документы"><a href="/privacy">Политика конфиденциальности</a><a href="/terms">Пользовательское соглашение</a></nav><nav class="nav" id="nav"></nav></div></header>
+  <div class="lot-ball" aria-hidden="true">
+    <svg viewBox="0 0 500 500" width="100%" height="100%">
+      <defs>
+        <radialGradient id="lotBallSphere" cx="35%" cy="30%" r="72%">
+          <stop offset="0%" stop-color="#FCE8F1" />
+          <stop offset="38%" stop-color="#F2BFD6" />
+          <stop offset="76%" stop-color="#E094B5" />
+          <stop offset="100%" stop-color="#C67196" />
+        </radialGradient>
+        <pattern id="lotPebble" width="9" height="9" patternUnits="userSpaceOnUse">
+          <circle cx="2.5" cy="2.5" r="0.8" fill="#A94F79" fill-opacity="0.16" />
+          <circle cx="7" cy="7" r="0.8" fill="#FFFFFF" fill-opacity="0.24" />
+        </pattern>
+        <clipPath id="lotBallClip"><circle cx="250" cy="250" r="246" /></clipPath>
+      </defs>
+      <circle cx="250" cy="250" r="246" fill="url(#lotBallSphere)" />
+      <circle cx="250" cy="250" r="246" fill="url(#lotPebble)" />
+      <g clip-path="url(#lotBallClip)">
+        <g class="lot-ball-spin" stroke-linecap="round" fill="none">
+          <g stroke="#FCE8F1" stroke-width="6" stroke-opacity="0.45">
+            <line x1="252" y1="-10" x2="252" y2="510" />
+            <line x1="-10" y1="252" x2="510" y2="252" />
+            <path d="M 92 32 C 208 156, 208 344, 92 468" />
+            <path d="M 412 32 C 296 156, 296 344, 412 468" />
+          </g>
+          <g stroke="#A94F79" stroke-width="4.5" stroke-opacity="0.58">
+            <line x1="250" y1="-10" x2="250" y2="510" />
+            <line x1="-10" y1="250" x2="510" y2="250" />
+            <path d="M 90 30 C 206 156, 206 344, 90 470" />
+            <path d="M 410 30 C 294 156, 294 344, 410 470" />
+          </g>
+        </g>
+      </g>
+      <circle cx="250" cy="250" r="245" fill="none" stroke="#C96F98" stroke-opacity="0.2" stroke-width="2" />
+    </svg>
+  </div>
+  <header class="topbar"><div class="wrap topbar-inner"><a class="logo" href="/">Lot<span class="logo-mark">VPN</span></a><nav class="doc-links" aria-label="Документы"><a href="/privacy">Политика конфиденциальности</a><a href="/terms">Пользовательское соглашение</a></nav><nav class="nav" id="nav"></nav></div></header>
   <main id="view"></main>
   <footer class="site-footer"><div class="wrap">
     <div><h2>LotVPN</h2><p>Подписка на ключ для телефона и компьютера. На сайте указаны срок, цена и лимит в 4 устройства. Оплата проходит через Platega, ключ остаётся в кабинете.</p></div>
     <div><h2>Документы</h2><p><a href="/privacy">Политика конфиденциальности</a></p><p><a href="/terms">Пользовательское соглашение</a></p><p><a href="/setup">Как подключить Happ и Incy</a></p><p><a href="/#tariffs">Цены и тарифы</a></p></div>
     <div><h2>Поддержка</h2><p>Telegram: <a href="https://t.me/serkazvp" rel="noopener noreferrer">@serkazvp</a></p><p>Это личный аккаунт поддержки, не группа.</p></div>
     <div><h2>Кабинет</h2><p><a href="/login">Войти по почте</a></p><p><a href="/cabinet">Мои ключи</a></p><p>Если деньги списались, откройте кабинет с той же почты.</p></div>
-    <p class="approv">approv</p>
   </div></footer>
 
   <template id="tpl-home">
-    <section class="hero-band"><div class="wrap hero-intro">
-      <h1>Как получить VPN?</h1>
+    <section class="home-hero"><div class="wrap">
+      <p class="home-kicker"><i></i>Быстрый и стабильный доступ</p>
+      <h1><span>LotVPN</span> — проводник, который <span>всегда на связи</span></h1>
+      <p class="lede">Стабильное соединение без лишних настроек. Ключ появляется в кабинете после оплаты и добавляется в Happ или Incy.</p>
+      <div class="hero-actions"><a class="btn" href="#tariffs">Подключить VPN →</a><a class="ghost" href="#steps">Подробнее о сервисе</a></div>
+    </div></section>
+    <section id="steps" class="home-block"><div class="wrap">
+      <h2>Как получить <span>VPN?</span></h2>
       <p class="lede">Всего 3 простых шага:</p>
       <div class="steps">
-        <article class="step-card"><h3><span class="step-no">1.</span>Выберите срок подписки</h3><p class="muted">Выберите, на какой срок хотите подключить VPN.</p></article>
-        <article class="step-card"><h3><span class="step-no">2.</span>Укажите свою электронную почту</h3><p class="muted">Введите действующий адрес почты. На него будет привязан ваш личный кабинет и VPN-подписка.</p></article>
-        <article class="step-card"><h3><span class="step-no">3.</span>Оплатите подписку</h3><p class="muted">Нажмите кнопку оплаты и завершите платёж через Platega.</p></article>
+        <article class="step-card"><span class="step-no">1</span><div><h3>Выберите срок подписки</h3><p class="muted">Выберите, на какой срок хотите подключить VPN.</p></div></article>
+        <article class="step-card"><span class="step-no">2</span><div><h3>Укажите свою электронную почту</h3><p class="muted">Введите действующий адрес почты. На него будет привязан ваш личный кабинет и VPN-подписка.</p></div></article>
+        <article class="step-card"><span class="step-no">3</span><div><h3>Оплатите подписку</h3><p class="muted">Нажмите кнопку оплаты и завершите платёж через Platega.</p></div></article>
       </div>
       <p class="ready">Готово! После оплаты ваш VPN-ключ появится в личном кабинете. Как добавить его в приложение — в <a href="/setup">инструкции для Happ и Incy</a>.</p>
-      <div class="hero-actions"><a class="btn" href="#tariffs">Выбрать срок подписки</a><a class="ghost" id="cabinet-link" href="/login">Открыть личный кабинет</a></div>
+      <div class="hero-actions"><a class="btn" href="#tariffs">Выбрать срок подписки →</a><a class="ghost" id="cabinet-link" href="/login">Открыть личный кабинет</a></div>
       <p class="notice" id="notice" hidden></p>
-      <section id="tariffs"><h2>Цены и тарифы</h2><p class="muted">Выберите подходящий период. Один платёж не больше 10 000 ₽.</p><div class="tariffs" id="tariff-list"></div></section>
+    </div></section>
+    <section id="tariffs" class="home-block"><div class="wrap">
+      <h2>Цены и тарифы</h2>
+      <p class="muted">Выберите подходящий период.</p>
+      <div class="tariffs" id="tariff-list"></div>
+    </div></section>
+    <section class="home-block"><div class="wrap">
       <h2>Что важно знать?</h2>
       <div class="know">
         <article class="step-card"><h3>До 4 устройств</h3><p class="muted">Одну подписку можно использовать одновременно на 4 устройствах.</p></article>
-        <article class="step-card"><h3>Новый ключ или продление</h3><p class="muted">После оплаты вы получите новый VPN-ключ. Если у вас уже есть подписка, можно продлить её — новые дни добавятся к оставшемуся сроку.</p></article>
-        <article class="step-card"><h3>Вход в личный кабинет</h3><p class="muted">Просто введите свою электронную почту. Пароль и код подтверждения не нужны — кабинет откроется сразу.</p></article>
+        <article class="step-card"><h3>Новый ключ или продление</h3><p class="muted">После оплаты вы получите новый VPN-ключ. Активную подписку продлевают в личном кабинете.</p></article>
+        <article class="step-card"><h3>Вход в личный кабинет</h3><p class="muted">Введите почту. На неё придёт код из 6 цифр, его нужно ввести на сайте. Пароль не нужен.</p></article>
         <article class="step-card"><h3>Без сложной оплаты</h3><p class="muted">Стоимость подписки рассчитывается автоматически. Вам останется только перейти к оплате через Platega.</p></article>
       </div>
     </div></section>
   </template>
 
   <template id="tpl-login">
-    <div class="wrap section"><div class="card stack" style="max-width:420px"><p class="kicker">Вход</p><h1>Почта</h1>
-      <p class="muted">Пароль и код не нужны. Кабинет откроется сразу.</p>
+    <div class="wrap section auth-page"><div class="card stack"><p class="kicker">Вход</p><h1>Почта</h1>
+      <p class="muted">На почту придёт код из 6 цифр. Пароль не нужен.</p>
+      <p class="notice">Если письма нет во входящих, проверьте папку «Спам». На Яндексе код часто оказывается там.</p>
       <p class="error" id="link-error" hidden>Ссылка устарела или уже использована. Запросите новую.</p>
-      <form id="ask" class="stack"><label>Почта<input type="email" name="email" autocomplete="email" required placeholder="name@mail.ru"></label><button class="btn full" type="submit">Войти</button></form>
+      <form id="ask" class="stack"><label>Почта<input type="email" name="email" autocomplete="email" required placeholder="name@mail.ru"></label><button class="btn full" type="submit">Получить код</button></form>
+      <form id="confirm" class="stack" hidden><p class="muted" id="sent">Код отправлен.</p><label>Код из письма<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required placeholder="000000"></label><button class="btn full" type="submit">Подтвердить</button><button id="resend" class="ghost" type="button">Отправить код ещё раз</button></form>
       <p id="err" class="error"></p>
     </div></div>
   </template>
@@ -696,7 +1063,7 @@
   </template>
 
   <template id="tpl-pay">
-    <div class="wrap section"><div class="card stack" style="max-width:440px">
+    <div class="wrap section auth-page"><div class="card stack">
       <p class="kicker" id="inv"></p><h1 id="title"></h1><p class="price" id="price"></p>
       <p id="offer"></p>
       <p class="muted" id="hint"></p>
@@ -707,27 +1074,69 @@
   </template>
 
   <template id="tpl-success">
-    <div class="wrap section"><div class="card stack" style="max-width:640px"><p class="kicker">Оплата</p><h1>Ключ</h1><div id="status"><p>Проверяем оплату…</p></div></div></div>
+    <div class="wrap section auth-page"><div class="card stack"><p class="kicker">Оплата</p><h1>Ключ</h1><div id="status"><p>Проверяем оплату…</p></div></div></div>
   </template>
 
   <template id="tpl-fail">
-    <div class="wrap section"><div class="card stack" style="max-width:560px"><p class="kicker">Оплата</p><h1>Платёж не прошёл</h1><p>Деньги не списаны, ключ не менялся. Можно вернуться в кабинет и создать счёт ещё раз.</p><a class="btn" href="/cabinet">В кабинет</a></div></div>
+    <div class="wrap section auth-page"><div class="card stack"><p class="kicker">Оплата</p><h1>Платёж не прошёл</h1><p>Деньги не списаны, ключ не менялся. Можно вернуться в кабинет и создать счёт ещё раз.</p><a class="btn" href="/cabinet">В кабинет</a></div></div>
   </template>
 
   <template id="tpl-admin">
-    <div class="wrap section"><p class="kicker">Админ</p><h1>Тарифы и счета</h1>
-      <p class="muted">Если деньги в Platega списались, а ключа нет, нажмите «Выдать ключ» у нужного счёта. Callback URL в кабинете Platega: адрес этого сайта по HTTPS с путём /api/platega/callback.</p>
-      <div class="key-head"><h2>Последние счета</h2><button id="clear-bills" class="ghost" type="button">Очистить счета</button></div>
-      <p class="muted">Кнопка удаляет только список счетов. Тарифы, ключи в кабинетах и клиенты в панели остаются.</p>
-      <div class="orders" id="bills"></div>
-      <h2>Тарифы</h2><div class="admin-list" id="plan-list"></div>
-      <h2>Новый тариф</h2>
-      <form class="admin-row" id="create-plan"></form>
+    <div class="wrap section"><p class="kicker">Админ</p><h1>Настройки магазина</h1>
+      <div class="admin-tabs" role="tablist">
+        <button class="admin-tab" type="button" role="tab" data-tab="stats" aria-selected="true">Обзор</button>
+        <button class="admin-tab" type="button" role="tab" data-tab="payment" aria-selected="false">Оплата</button>
+        <button class="admin-tab" type="button" role="tab" data-tab="panels" aria-selected="false">Панели</button>
+        <button class="admin-tab" type="button" role="tab" data-tab="bills" aria-selected="false">Счета</button>
+        <button class="admin-tab" type="button" role="tab" data-tab="plans" aria-selected="false">Тарифы</button>
+        <button class="admin-tab" type="button" role="tab" data-tab="backup" aria-selected="false">Копия</button>
+      </div>
+      <section class="admin-panel" data-panel="stats">
+        <div id="stats"></div>
+      </section>
+      <section class="admin-panel" data-panel="payment" hidden>
+        <p class="muted">Панель, оплата и цены сохраняются здесь и начинают работать сразу. Почта администратора по-прежнему задаётся в ADMIN_EMAIL. Callback URL в кабинете платёжной системы: адрес этого сайта по HTTPS с путём /api/platega/callback.</p>
+        <h2>Письма</h2>
+        <form id="mail-form" class="card settings-card"></form>
+        <h2>Оплата</h2>
+        <form id="payment-form" class="card settings-card"></form>
+      </section>
+      <section class="admin-panel" data-panel="panels" hidden>
+        <h2>Панели 3x-ui</h2>
+        <p class="muted">Новый ключ создаётся на той панели, где больше свободных мест. Когда счётчик доходит до лимита, панель пропускается.</p>
+        <div id="panel-list"></div>
+        <h2>Новая панель</h2>
+        <form id="create-panel" class="card settings-card"></form>
+      </section>
+      <section class="admin-panel" data-panel="bills" hidden>
+        <div class="key-head"><h2>Последние счета</h2><button id="clear-bills" class="ghost" type="button">Очистить счета</button></div>
+        <p class="muted">Кнопка удаляет только список счетов. Тарифы, ключи в кабинетах и клиенты в панели остаются.</p>
+        <div class="orders" id="bills"></div>
+      </section>
+      <section class="admin-panel" data-panel="plans" hidden>
+        <h2>Тарифы</h2><div class="admin-list" id="plan-list"></div>
+        <h2>Новый тариф</h2>
+        <form class="admin-row" id="create-plan"></form>
+      </section>
+      <section class="admin-panel" data-panel="backup" hidden>
+        <h2>Резервная копия</h2>
+        <p class="muted">Файл хранит пользователей, ключи, счета и тарифы. Панели и оплата в него не входят: они остаются на этой странице. Восстановление заменяет текущую базу содержимым файла.</p>
+        <p class="backup-actions">
+          <button id="backup-download" class="btn" type="button">Скачать копию</button>
+          <button id="backup-restore" class="ghost" type="button">Восстановить из файла</button>
+          <input id="backup-file" type="file" accept=".db,.sqlite,application/octet-stream" hidden>
+        </p>
+        <p id="backup-note" class="muted"></p>
+        <h2>Уже купленные ключи</h2>
+        <p class="muted">Почта покупателя и ссылка подписки или ключ vless, который у него уже есть. Срок читается из панели и дальше обновляется в кабинете.</p>
+        <form id="import-key" class="card settings-card"></form>
+        <p id="import-note" class="muted"></p>
+      </section>
     </div>
   </template>
 
   <template id="tpl-denied">
-    <div class="wrap section"><div class="card"><h1>Нет доступа</h1><p class="muted">Эта почта не указана в ADMIN_EMAIL. Добавьте её в .env и перезапустите сайт.</p></div></div>
+    <div class="wrap section auth-page"><div class="card"><h1>Нет доступа</h1><p class="muted">Эта почта не указана в ADMIN_EMAIL. Добавьте её в .env и перезапустите сайт.</p></div></div>
   </template>
 
   <template id="tpl-setup">
@@ -862,7 +1271,7 @@
         </ol>
         <h2>7. Платежи и возвраты</h2>
         <ol>
-          <li>Оплата производится по цене и описанию тарифа, которые показаны на сайте до платежа. Один платёж не превышает 10 000 ₽. В платёж передаётся почта покупателя.</li>
+          <li>Оплата производится по цене и описанию тарифа, которые показаны на сайте до платежа. В платёж передаётся почта покупателя.</li>
           <li>После фактической выдачи ключа возврат не производится: цифровая услуга считается оказанной.</li>
           <li>Возврат возможен, если услуга не оказана по технической вине Сервиса и доступ фактически не предоставлен.</li>
           <li>Для рассмотрения возврата Пользователь обращается в поддержку в течение 24 часов с момента оплаты.</li>
@@ -985,14 +1394,14 @@
 
     function tariffCard(plan, index, total, href) {
       const article = el("article", `tariff${total >= 3 && index === 1 ? " popular" : ""}`);
-      if (total >= 3 && index === 1) article.append(el("span", "badge", "Обычно берут"));
+      if (total >= 3 && index === 1) article.append(el("span", "badge", "★ Популярный"));
       article.append(el("h3", "", plan.title), el("p", "price", rub(plan.priceRub)));
       const list = el("ul", "features");
       list.append(
         el("li", "", `${rub(plan.priceRub)} за ${plan.days} дней`),
         el("li", "", "До 4 устройств"),
         el("li", "", plan.trafficGb > 0 ? `${plan.trafficGb} ГБ` : "Трафик без лимита"),
-        el("li", "", "Продление того же ключа"),
+        el("li", "", "Продление в кабинете"),
       );
       const link = Object.assign(el("a", "btn full", "Купить"), { href });
       article.append(list, link);
@@ -1020,12 +1429,30 @@
       mount("tpl-login");
       if (new URLSearchParams(location.search).get("error") === "link") document.getElementById("link-error").hidden = false;
       const ask = document.getElementById("ask");
+      const confirm = document.getElementById("confirm");
       const err = document.getElementById("err");
+      let email = "";
+      const sendCode = async () => {
+        err.textContent = "";
+        const { response, data } = await api("/api/auth/request", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, next }) });
+        if (!response.ok) { err.textContent = data.error || "Не удалось отправить код"; return false; }
+        ask.hidden = true;
+        confirm.hidden = false;
+        document.getElementById("sent").textContent = `Код отправлен на ${email}. Он действует 10 минут.`;
+        return true;
+      };
       ask.onsubmit = async (event) => {
         event.preventDefault();
+        email = String(new FormData(ask).get("email") || "");
+        await sendCode();
+      };
+      document.getElementById("resend").onclick = () => sendCode();
+      confirm.onsubmit = async (event) => {
+        event.preventDefault();
         err.textContent = "";
-        const { response, data } = await api("/api/auth/request", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: new FormData(ask).get("email"), next }) });
-        if (!response.ok) { err.textContent = data.error || "Не удалось войти"; return; }
+        const code = String(new FormData(confirm).get("code") || "");
+        const { response, data } = await api("/api/auth/verify", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, code }) });
+        if (!response.ok) { err.textContent = data.error || "Код не подошёл"; return; }
         location.href = data.next || "/cabinet";
       };
     }
@@ -1137,7 +1564,7 @@
         field("id", "Код", plan.id, (input) => { if (!create) input.readOnly = true; else { input.required = true; input.placeholder = "m12"; } }),
         field("title", "Название", plan.title, (input) => { input.required = true; }),
         field("days", "Дней", plan.days, (input) => { input.type = "number"; input.min = "1"; input.required = true; }),
-        field("priceRub", "Цена, ₽, до 10 000", plan.priceRub, (input) => { input.type = "number"; input.min = "1"; input.max = "10000"; input.required = true; }),
+        field("priceRub", "Цена, ₽", plan.priceRub, (input) => { input.type = "number"; input.min = "1"; input.required = true; }),
         field("trafficGb", "ГБ, 0 = без лимита", plan.trafficGb, (input) => { input.type = "number"; input.min = "0"; input.required = true; }),
         field("sort", "Порядок", plan.sort, (input) => { input.type = "number"; input.min = "0"; input.required = true; }),
       );
@@ -1168,12 +1595,260 @@
       return form;
     }
 
+    function svgEl(name, attrs) {
+      const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+      Object.entries(attrs).forEach(([key, value]) => node.setAttribute(key, value));
+      return node;
+    }
+
+    function sparkline(values, color) {
+      const w = 140;
+      const h = 32;
+      const max = Math.max(1, ...values);
+      const coords = values.map((value, index) => {
+        const x = values.length === 1 ? w / 2 : (index / (values.length - 1)) * w;
+        const y = 2 + (1 - value / max) * (h - 4);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      });
+      const svg = svgEl("svg", { viewBox: `0 0 ${w} ${h}`, "aria-hidden": "true" });
+      svg.append(svgEl("polyline", { points: coords.join(" "), fill: "none", stroke: color, "stroke-width": "1.6" }));
+      return svg;
+    }
+
+    function areaChart(labels, series) {
+      const w = 720;
+      const h = 196;
+      const left = 34;
+      const right = 10;
+      const top = 12;
+      const bottom = 26;
+      const max = Math.max(1, ...series.flatMap((item) => item.values));
+      const xAt = (index) => left + (labels.length <= 1 ? 0 : (index / (labels.length - 1)) * (w - left - right));
+      const yAt = (value) => top + (1 - value / max) * (h - top - bottom);
+      const svg = svgEl("svg", { viewBox: `0 0 ${w} ${h}`, class: "g-chart", role: "img" });
+      for (let tick = 0; tick <= 3; tick += 1) {
+        const y = top + (tick / 3) * (h - top - bottom);
+        svg.append(svgEl("line", { x1: left, x2: w - right, y1: y, y2: y, stroke: "rgba(204,204,220,.15)", "stroke-width": "1" }));
+        const label = svgEl("text", { x: 0, y: y + 3, fill: "#8e8ea0", "font-size": "10" });
+        label.textContent = String(Math.round(max * (1 - tick / 3)));
+        svg.append(label);
+      }
+      series.forEach((item) => {
+        const line = item.values.map((value, index) => `${index ? "L" : "M"}${xAt(index).toFixed(1)},${yAt(value).toFixed(1)}`).join(" ");
+        svg.append(svgEl("path", { d: `${line} L${xAt(item.values.length - 1).toFixed(1)},${yAt(0).toFixed(1)} L${xAt(0).toFixed(1)},${yAt(0).toFixed(1)} Z`, fill: item.color, opacity: "0.16" }));
+        svg.append(svgEl("path", { d: line, fill: "none", stroke: item.color, "stroke-width": "2" }));
+      });
+      labels.forEach((label, index) => {
+        if (index % 2) return;
+        const text = svgEl("text", { x: xAt(index), y: h - 6, fill: "#8e8ea0", "font-size": "10", "text-anchor": "middle" });
+        text.textContent = label.slice(5);
+        svg.append(text);
+      });
+      return svg;
+    }
+
+    function gaugeColor(percent) {
+      if (percent >= 90) return "#f2495c";
+      if (percent >= 70) return "#ff9830";
+      return "#73bf69";
+    }
+
+    function loadStats() {
+      const box = document.getElementById("stats");
+      if (!box || box.dataset.loading === "1") return;
+      box.dataset.loading = "1";
+      box.replaceChildren(el("p", "muted", "Считаем…"));
+      api("/api/admin/stats").then(({ response, data }) => {
+        box.dataset.loading = "";
+        if (!response.ok) { box.replaceChildren(el("p", "error", data.error || "Не удалось посчитать")); return; }
+        const days = data.visits.days || [];
+        const views = days.map((day) => day.views);
+        const uniques = days.map((day) => day.unique);
+        const seats = data.panels.reduce((sum, panel) => sum + (Number(panel.max) || 0), 0);
+        const used = data.panels.reduce((sum, panel) => sum + (Number(panel.used) || 0), 0);
+        const load = seats ? Math.round((used / seats) * 100) : 0;
+        const board = el("div", "board");
+        const top = el("div", "g-top");
+        top.append(el("strong", "", "LotVPN"), el("span", "", "последние 14 дней"));
+        const stats = el("div", "g-stats");
+        const cards = [
+          ["Действующие", data.keys.active, "#73bf69", views],
+          ["Занято мест", `${load}%`, gaugeColor(load), data.panels.map((panel) => panel.max ? Math.round((panel.used / panel.max) * 100) : 0)],
+          ["Пользователи", data.users.total, "#5794f2", days.map((day) => day.users || 0)],
+          ["Визиты сегодня", data.visits.today, "#b877d9", views],
+          ["Оплачено за 7 дней", rub(data.orders.revenueWeek), "#ff9830", days.map((day) => day.paid || 0)],
+        ];
+        cards.forEach(([title, value, color, series]) => {
+          const card = el("div", "g-stat");
+          card.append(el("div", "g-stat-title", title));
+          const number = el("div", "g-stat-value", String(value));
+          number.style.color = color;
+          card.append(number, sparkline(series.length ? series : [0], color));
+          stats.append(card);
+        });
+        const visitPanel = el("section", "g-panel");
+        const visitHead = el("header");
+        const visitLegend = el("span", "g-legend");
+        visitLegend.innerHTML = `<i style="background:#5794f2"></i>открытия <i style="background:#73bf69"></i>посетители`;
+        visitHead.append(el("span", "", "Посещаемость"), visitLegend);
+        const visitBody = el("div", "g-body");
+        visitBody.append(areaChart(days.map((day) => day.day), [
+          { color: "#5794f2", values: views },
+          { color: "#73bf69", values: uniques },
+        ]));
+        if (data.visits.pages.length) {
+          data.visits.pages.forEach((page) => {
+            const row = el("div", "g-page");
+            row.append(el("span", "", page.path), el("b", "", String(page.views)));
+            visitBody.append(row);
+          });
+        }
+        visitPanel.append(visitHead, visitBody);
+        const payPanel = el("section", "g-panel");
+        const payHead = el("header");
+        const payLegend = el("span", "g-legend");
+        payLegend.innerHTML = `<i style="background:#ff9830"></i>оплаты <i style="background:#5794f2"></i>новые`;
+        payHead.append(el("span", "", "Оплаты и регистрации"), payLegend);
+        const payBody = el("div", "g-body");
+        payBody.append(areaChart(days.map((day) => day.day), [
+          { color: "#ff9830", values: days.map((day) => day.paid || 0) },
+          { color: "#5794f2", values: days.map((day) => day.users || 0) },
+        ]));
+        payBody.append(el("p", "g-sub", `Сегодня ${rub(data.orders.revenueToday)} · счетов без оплаты ${data.orders.pending} · входов сегодня ${data.loginsToday}`));
+        payPanel.append(payHead, payBody);
+        const split = el("div", "g-split");
+        split.append(visitPanel, payPanel);
+        const gaugePanel = el("section", "g-panel");
+        gaugePanel.append(el("header", "", "Нагрузка панелей"));
+        const gaugeBody = el("div", "g-body");
+        if (!data.panels.length) gaugeBody.append(el("p", "g-empty", "Панели ещё не добавлены."));
+        data.panels.forEach((panel) => {
+          const max = Math.max(1, Number(panel.max) || 1);
+          const percent = Math.min(100, Math.round(((Number(panel.used) || 0) / max) * 100));
+          const row = el("div", "g-gauge");
+          const line = el("div", "g-gauge-top");
+          line.append(el("span", "", panel.title), el("b", "", `${percent}%`));
+          const track = el("div", "g-track");
+          const fill = document.createElement("i");
+          fill.style.width = `${percent}%`;
+          fill.style.background = gaugeColor(percent);
+          track.append(fill);
+          row.append(line, track, el("div", "g-sub", `${panel.used} из ${panel.max}${panel.enabled ? "" : " · выключена"}`));
+          gaugeBody.append(row);
+        });
+        gaugePanel.append(gaugeBody);
+        const keysPanel = el("section", "g-panel");
+        keysPanel.append(el("header", "", "Ключи"));
+        const keysBody = el("div", "g-body");
+        [["Действующие", data.keys.active, data.keys.active + data.keys.expired + data.keys.disabled, "#73bf69"], ["Истёкшие", data.keys.expired, data.keys.active + data.keys.expired + data.keys.disabled, "#fade2a"], ["Выключенные", data.keys.disabled, data.keys.active + data.keys.expired + data.keys.disabled, "#f2495c"]].forEach(([title, value, total, color]) => {
+          const percent = total ? Math.round((value / total) * 100) : 0;
+          const row = el("div", "g-gauge");
+          const line = el("div", "g-gauge-top");
+          line.append(el("span", "", title), el("b", "", String(value)));
+          const track = el("div", "g-track");
+          const fill = document.createElement("i");
+          fill.style.width = `${percent}%`;
+          fill.style.background = color;
+          track.append(fill);
+          row.append(line, track);
+          keysBody.append(row);
+        });
+        keysPanel.append(keysBody);
+        const lower = el("div", "g-split");
+        lower.append(gaugePanel, keysPanel);
+        const logPanel = el("section", "g-panel");
+        logPanel.append(el("header", "", "Активность"));
+        const logBody = el("div", "g-body");
+        if (!data.activity.length) logBody.append(el("p", "g-empty", "Событий пока нет."));
+        data.activity.forEach((item) => {
+          const row = el("div", "g-log");
+          const stamp = String(item.at || "");
+          row.append(el("time", "", stamp ? stamp.slice(5, 16).replace("T", " ") : ""), el("span", "", item.text));
+          logBody.append(row);
+        });
+        logPanel.append(logBody);
+        const note = el("p", "g-note");
+        note.textContent = "Действующие — включённые ключи, срок которых ещё не вышел. Нагрузка — занятые места на панелях. Визиты — открытия страниц.";
+        board.append(top, stats, split, lower, logPanel, note);
+        box.replaceChildren(board);
+      }).catch(() => {
+        box.dataset.loading = "";
+        box.replaceChildren(el("p", "error", "Не удалось посчитать"));
+      });
+    }
+
     async function showAdmin(me) {
       if (!me.email) { location.href = "/login?next=/admin"; return; }
       const { response, data } = await api("/api/admin");
       if (response.status === 401) { location.href = "/login?next=/admin"; return; }
       if (!response.ok) { mount("tpl-denied"); return; }
       mount("tpl-admin");
+      const adminTabs = ["stats", "payment", "panels", "bills", "plans", "backup"];
+      const showAdminTab = (name, updateHash) => {
+        const tab = adminTabs.includes(name) ? name : "stats";
+        document.querySelectorAll(".admin-tab").forEach((button) => {
+          button.setAttribute("aria-selected", button.dataset.tab === tab ? "true" : "false");
+        });
+        document.querySelectorAll(".admin-panel").forEach((panel) => {
+          panel.hidden = panel.dataset.panel !== tab;
+        });
+        if (updateHash && location.hash !== `#${tab}`) history.replaceState(null, "", `#${tab}`);
+        if (tab === "stats") loadStats();
+      };
+      document.querySelectorAll(".admin-tab").forEach((button) => {
+        button.onclick = () => showAdminTab(button.dataset.tab, true);
+      });
+      showAdminTab(location.hash.slice(1), false);
+      const backupNote = document.getElementById("backup-note");
+      document.getElementById("backup-download").onclick = async () => {
+        backupNote.textContent = "";
+        const response = await fetch("/api/admin/backup");
+        if (!response.ok) {
+          const failed = await response.json().catch(() => ({}));
+          backupNote.textContent = failed.error || "Не удалось скачать копию";
+          return;
+        }
+        const blob = await response.blob();
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = `lotweb-${new Date().toISOString().slice(0, 10)}.db`;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(link.href);
+        backupNote.textContent = "Копия скачана.";
+      };
+      document.getElementById("backup-restore").onclick = () => document.getElementById("backup-file").click();
+      document.getElementById("backup-file").onchange = async (event) => {
+        const file = event.target.files && event.target.files[0];
+        event.target.value = "";
+        if (!file) return;
+        if (!window.confirm("Заменить текущую базу этим файлом? Пользователи, ключи, счета и тарифы станут такими, как в копии.")) return;
+        backupNote.textContent = "";
+        const response = await fetch("/api/admin/restore", { method: "POST", headers: { "content-type": "application/octet-stream" }, body: file });
+        const restored = await response.json().catch(() => ({}));
+        if (!response.ok) { backupNote.textContent = restored.error || "Не удалось восстановить"; return; }
+        backupNote.textContent = `База восстановлена: пользователей ${restored.users}, ключей ${restored.keys}, счетов ${restored.orders}.`;
+        location.reload();
+      };
+      const importForm = document.getElementById("import-key");
+      const importNote = document.getElementById("import-note");
+      importForm.append(
+        field("email", "Почта покупателя", "", (input) => { input.type = "email"; input.required = true; input.placeholder = "client@mail.ru"; }),
+        field("access", "Ключ доступа", "", (input) => { input.required = true; input.placeholder = "Ссылка подписки или vless://…"; }),
+      );
+      importForm.append(el("button", "btn", "Добавить в кабинет"));
+      importForm.onsubmit = async (event) => {
+        event.preventDefault();
+        importNote.textContent = "";
+        const { response, data: added } = await api("/api/admin/keys", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(importForm))) });
+        if (!response.ok) { importNote.textContent = added.error || "Не удалось добавить ключ"; return; }
+        importForm.reset();
+        const until = String(added.expires || "").replace(/\.$/, "");
+        importNote.textContent = added.updated
+          ? `Ключ уже был в базе. Теперь он в кабинете ${added.email}, действует до ${until}.`
+          : `Ключ добавлен в кабинет ${added.email}. Срок из панели: до ${until}.`;
+      };
       document.getElementById("clear-bills").onclick = async () => {
         if (!window.confirm("Удалить все счета из админки? Ключи и тарифы останутся.")) return;
         const result = await api("/api/admin/orders/clear", { method: "POST" });
@@ -1209,6 +1884,161 @@
       const list = document.getElementById("plan-list");
       (data.plans || []).forEach((plan) => list.append(planForm(plan, false)));
       planForm({ id: "", title: "", days: 30, priceRub: 150, trafficGb: 0, sort: 10, active: true }, true);
+      paymentForm(data.payment || {});
+      mailForm(data.mail || {});
+      const panels = document.getElementById("panel-list");
+      (data.panels || []).forEach((panel) => panels.append(panelForm(panel, false)));
+      panelForm({ title: "", baseUrl: "", inboundIds: "", subBaseUrl: "", username: "", flow: "xtls-rprx-vision", maxClients: 100, sort: (data.panels || []).length + 1, enabled: true, insecureTls: false }, true);
+    }
+
+    function mailForm(mail) {
+      const form = document.getElementById("mail-form");
+      const grid = el("div", "settings-grid");
+      grid.append(field("domain", "Домен отправителя", mail.domain || "lotvknp.top", (input) => { input.required = true; input.placeholder = "lotvknp.top"; }));
+      const button = el("button", "btn", "Сохранить домен");
+      button.type = "submit";
+      const test = el("button", "ghost", "Отправить пробное письмо");
+      test.type = "button";
+      const note = el("p", "muted", "Код уходит с адреса noreply@этот-домен, даже если сайт открыт по IP и домен на этот сервер не указывает. После оплаты клиенту уходит письмо со ссылкой и QR-кодом. За 3 дня до конца подписки приходит напоминание. Чтобы письма не терялись, в DNS домена нужна запись TXT: v=spf1 ip4:АДРЕС-ЭТОГО-СЕРВЕРА ~all.");
+      const err = el("p", "error");
+      form.append(grid, button, test, note, err);
+      form.onsubmit = async (event) => {
+        event.preventDefault();
+        err.textContent = "";
+        const body = Object.fromEntries(new FormData(form).entries());
+        const { response, data } = await api("/api/admin/mail", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+        if (!response.ok) { err.textContent = data.error || "Не сохранилось"; return; }
+        err.className = "muted";
+        err.textContent = `Письма уходят с noreply@${data.domain}`;
+      };
+      test.onclick = async () => {
+        err.className = "error";
+        err.textContent = "";
+        test.disabled = true;
+        const { response, data } = await api("/api/admin/mail-test", { method: "POST" });
+        test.disabled = false;
+        if (!response.ok) { err.textContent = data.error || "Письмо не ушло"; return; }
+        err.className = "muted";
+        err.textContent = `Пробное письмо отправлено с ${data.from}`;
+      };
+    }
+
+    function paymentForm(payment) {
+      const form = document.getElementById("payment-form");
+      const method = el("label", "", "Способ оплаты");
+      const select = document.createElement("select");
+      select.name = "method";
+      [["2", "СБП"], ["11", "Карты"], ["12", "Международные карты"], ["13", "Криптовалюта"], ["14", "SberPay"]].forEach(([value, title]) => {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = title;
+        option.selected = String(payment.method || 2) === value;
+        select.append(option);
+      });
+      method.append(select);
+      const grid = el("div", "settings-grid");
+      grid.append(
+        field("merchantId", "Идентификатор магазина", payment.merchantId || ""),
+        field("secret", payment.secretSet ? "Секрет задан, пустое поле его не меняет" : "Секрет", "", (input) => { input.type = "password"; input.autocomplete = "new-password"; }),
+        method,
+        field("apiBase", "Адрес API, если отличается", payment.apiBase || "", (input) => { input.placeholder = "https://api.payplatform.cc"; }),
+      );
+      const button = el("button", "btn", "Сохранить оплату");
+      button.type = "submit";
+      const err = el("p", "error");
+      form.append(grid, button, err);
+      form.onsubmit = async (event) => {
+        event.preventDefault();
+        err.textContent = "";
+        const body = Object.fromEntries(new FormData(form).entries());
+        const { response, data } = await api("/api/admin/payment", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+        if (!response.ok) { err.textContent = data.error || "Не сохранилось"; return; }
+        location.reload();
+      };
+    }
+
+    function panelForm(panel, create) {
+      const form = create ? document.getElementById("create-panel") : el("form", "card settings-card");
+      if (!create) {
+        const used = Number(panel.users) || 0;
+        const max = Number(panel.maxClients) || 1;
+        const head = el("div", "key-head");
+        head.append(el("h3", "", panel.title || "Сервер"), el("span", used >= max ? "pill warn" : "pill", `${used} из ${max}`));
+        const meter = el("div", "meter");
+        const bar = document.createElement("span");
+        bar.style.width = `${Math.min(100, Math.round((used / max) * 100))}%`;
+        meter.append(bar);
+        form.append(head, el("p", "panel-count", used >= max ? "Свободных мест нет, новые ключи на этот сервер не попадут." : `Свободно ${max - used}.`), meter);
+      }
+      const grid = el("div", "settings-grid");
+      grid.append(
+        field("title", "Название", panel.title || "", (input) => { input.required = true; input.placeholder = "Нидерланды"; }),
+        field("baseUrl", "Адрес панели", panel.baseUrl || "", (input) => { input.required = true; input.placeholder = "https://сервер:2053/secret"; }),
+        field("apiToken", panel.apiTokenSet ? "Токен задан, пустое поле его не меняет" : "Токен", "", (input) => { input.type = "password"; input.autocomplete = "new-password"; }),
+        field("username", "Логин, если нет токена", panel.username || ""),
+        field("password", panel.passwordSet ? "Пароль задан, пустое поле его не меняет" : "Пароль", "", (input) => { input.type = "password"; input.autocomplete = "new-password"; }),
+        field("inboundIds", "Номера входящих через запятую", panel.inboundIds || "", (input) => { input.required = true; input.placeholder = "1"; }),
+        field("subBaseUrl", "Адрес подписки", panel.subBaseUrl || "", (input) => { input.placeholder = "https://сервер:2096/secret"; }),
+        field("flow", "Flow", panel.flow || "xtls-rprx-vision"),
+        field("maxClients", "Лимит пользователей", panel.maxClients ?? 100, (input) => { input.type = "number"; input.min = "1"; input.required = true; }),
+        field("sort", "Порядок", panel.sort ?? 1, (input) => { input.type = "number"; input.min = "0"; input.required = true; }),
+      );
+      const enabled = el("label", "check", "Включена");
+      const enabledBox = document.createElement("input");
+      enabledBox.name = "enabled";
+      enabledBox.type = "checkbox";
+      enabledBox.checked = panel.enabled !== false;
+      enabled.prepend(enabledBox);
+      const insecure = el("label", "check", "Самоподписанный сертификат");
+      const insecureBox = document.createElement("input");
+      insecureBox.name = "insecureTls";
+      insecureBox.type = "checkbox";
+      insecureBox.checked = panel.insecureTls === true;
+      insecure.prepend(insecureBox);
+      const row = el("div", "row");
+      row.append(enabled, insecure);
+      const save = el("button", "btn", create ? "Добавить панель" : "Сохранить панель");
+      save.type = "submit";
+      const probe = el("button", "ghost", "Проверить связь");
+      probe.type = "button";
+      const err = el("p", "error");
+      const buttons = el("div", "row");
+      buttons.append(save, probe);
+      if (!create) {
+        const remove = el("button", "ghost", "Удалить");
+        remove.type = "button";
+        remove.onclick = async () => {
+          if (!window.confirm("Удалить эту панель из магазина? Клиенты в самой панели останутся.")) return;
+          const result = await api("/api/admin/panels/delete", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: panel.id }) });
+          if (!result.response.ok) { err.textContent = result.data.error || "Не удалось удалить"; return; }
+          location.reload();
+        };
+        buttons.append(remove);
+      }
+      form.append(grid, row, buttons, err);
+      const payload = () => {
+        const body = Object.fromEntries(new FormData(form).entries());
+        body.enabled = enabledBox.checked;
+        body.insecureTls = insecureBox.checked;
+        body.maxClients = Number(body.maxClients);
+        body.sort = Number(body.sort);
+        if (!create) body.id = panel.id;
+        return body;
+      };
+      probe.onclick = async () => {
+        err.textContent = "";
+        const result = await api("/api/admin/panels/test", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload()) });
+        err.className = result.response.ok ? "muted" : "error";
+        err.textContent = result.response.ok ? (result.data.message || "Панель отвечает.") : (result.data.error || "Нет связи");
+      };
+      form.onsubmit = async (event) => {
+        event.preventDefault();
+        err.textContent = "";
+        const { response, data } = await api("/api/admin/panels", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload()) });
+        if (!response.ok) { err.textContent = data.error || "Не сохранилось"; return; }
+        location.reload();
+      };
+      return form;
     }
 
     async function showPay(me, id) {
@@ -1272,6 +2102,7 @@
           return;
         }
         box.append(el("p", "", `${data.kind === "renew" ? "Ключ продлён" : "Ключ готов"}. ${accessText(data.key)}`));
+        box.append(el("p", "notice", "Письмо с ключом и QR-кодом отправлено на вашу почту. Если его нет во входящих, проверьте «Спам»."));
         if (data.key.demo) box.append(el("p", "notice", "Это образец: панель 3x-ui не была подключена в момент оплаты."));
         const area = document.createElement("textarea");
         area.readOnly = true;
@@ -1295,6 +2126,7 @@
       const me = (await api("/api/me")).data || {};
       drawNav(me);
       const path = location.pathname;
+      document.body.classList.toggle("home", path === "/");
       const pay = path.match(/^\/pay\/([a-f0-9]{32})$/);
       if (path === "/") return showHome(me);
       if (path === "/login") return showLogin(me);

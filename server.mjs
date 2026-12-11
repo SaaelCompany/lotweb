@@ -1,10 +1,13 @@
 import http from "node:http";
 import https from "node:https";
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { spawn } from "node:child_process";
+import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PGlite } from "@electric-sql/pglite";
+import { DatabaseSync } from "node:sqlite";
 import pg from "pg";
 import nodemailer from "nodemailer";
 import QRCode from "qrcode";
@@ -35,8 +38,11 @@ if (process.argv[2] === "setup") {
       file,
       `# Этот файл лежит рядом с server.mjs и в git не попадает.
 PORT=3000
-# Публичный адрес без порта. Пустая строка — install.sh возьмёт IP сервера и домен nip.io.
+# Домен без порта. Пустая строка — сайт откроется по http://IP на порту 80.
 SITE_HOST=
+# Домен, с которого уходит код входа. Сайт при этом может открываться по IP.
+MAIL_DOMAIN=lotvknp.top
+# Необязательно. Если указан, при первом запуске строки один раз копируются в data/shop.db.
 # DATABASE_URL=postgres://lot:password@127.0.0.1:5432/lot
 
 PLATEGA_MERCHANT_ID=
@@ -144,6 +150,8 @@ const SCHEMA = [
     created_at timestamptz not null default now()
   )`,
   `alter table vpn_keys add column if not exists enabled boolean not null default true`,
+  `alter table vpn_keys add column if not exists panel_id text not null default ''`,
+  `alter table vpn_keys add column if not exists remind_for text not null default ''`,
   `create index if not exists vpn_keys_user_idx on vpn_keys (user_id)`,
   `create sequence if not exists order_inv_seq start with 1000`,
   `create table if not exists orders (
@@ -179,45 +187,312 @@ const SCHEMA = [
     key text primary key,
     value text not null
   )`,
+  `create table if not exists page_hits (
+    day text not null,
+    path text not null,
+    views integer not null default 0,
+    primary key (day, path)
+  )`,
+  `create table if not exists visitors (
+    day text not null,
+    visitor text not null,
+    primary key (day, visitor)
+  )`,
 ];
 
 function env(name) {
   return process.env[name]?.trim() ?? "";
 }
 
+const panelStore = new AsyncLocalStorage();
+const settingsFile = join(root, "data", "shop.json");
+const sqliteFile = join(root, "data", "shop.db");
+const paymentMethods = [2, 3, 11, 12, 13, 14];
+let settingsCache = { mtime: -1, data: null };
+
+function emptySettings() {
+  return { payment: { merchantId: "", secret: "", method: "2", apiBase: "" }, panels: [], mail: { domain: "" } };
+}
+
+function envSettings() {
+  const panels = [];
+  if (env("XUI_BASE_URL")) {
+    panels.push({
+      id: "main",
+      title: "Основная",
+      baseUrl: env("XUI_BASE_URL"),
+      apiToken: env("XUI_API_TOKEN"),
+      username: env("XUI_USERNAME"),
+      password: env("XUI_PASSWORD"),
+      inboundIds: env("XUI_INBOUND_ID"),
+      subBaseUrl: env("XUI_SUB_BASE_URL"),
+      insecureTls: env("XUI_INSECURE_TLS") === "1",
+      flow: process.env.XUI_FLOW === undefined ? "xtls-rprx-vision" : process.env.XUI_FLOW.trim(),
+      maxClients: 100,
+      enabled: true,
+      sort: 1,
+    });
+  }
+  return {
+    payment: {
+      merchantId: env("PLATEGA_MERCHANT_ID"),
+      secret: env("PLATEGA_SECRET"),
+      method: env("PLATEGA_PAYMENT_METHOD") || "2",
+      apiBase: env("PLATEGA_API_BASE"),
+    },
+    panels,
+    mail: { domain: cleanDomain(env("MAIL_DOMAIN")) },
+  };
+}
+
+function normalizeSettings(raw) {
+  const base = emptySettings();
+  const payment = raw?.payment && typeof raw.payment === "object" ? raw.payment : {};
+  base.payment = {
+    merchantId: String(payment.merchantId || "").trim(),
+    secret: String(payment.secret || "").trim(),
+    method: String(payment.method || "2").trim(),
+    apiBase: String(payment.apiBase || "").trim(),
+  };
+  base.panels = Array.isArray(raw?.panels) ? raw.panels.map(normalizePanel).filter(Boolean) : [];
+  base.mail = { domain: cleanDomain(raw?.mail?.domain) };
+  return base;
+}
+
+function panelBaseUrl(value) {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  try {
+    const url = new URL(text);
+    let path = url.pathname.replace(/\/+$/, "");
+    path = path.replace(/\/panel\/api(?:\/.*)?$/i, "");
+    path = path.replace(/\/(?:panel|xui)$/i, "");
+    url.pathname = path;
+    url.search = "";
+    url.hash = "";
+    return url.toString().replace(/\/$/, "");
+  } catch {
+    return text.replace(/\/$/, "");
+  }
+}
+
+function normalizePanel(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const id = String(raw.id || "").trim();
+  if (!id) return null;
+  const maxClients = Number(raw.maxClients);
+  return {
+    id,
+    title: String(raw.title || "Сервер").trim().slice(0, 80) || "Сервер",
+    baseUrl: panelBaseUrl(raw.baseUrl),
+    apiToken: String(raw.apiToken || "").trim().replace(/^Bearer\s+/i, ""),
+    username: String(raw.username || "").trim(),
+    password: String(raw.password || ""),
+    inboundIds: String(raw.inboundIds || "").trim(),
+    subBaseUrl: String(raw.subBaseUrl || "").trim().replace(/\/$/, ""),
+    insecureTls: raw.insecureTls === true,
+    flow: String(raw.flow ?? "xtls-rprx-vision").trim(),
+    maxClients: Number.isInteger(maxClients) && maxClients > 0 ? maxClients : 100,
+    enabled: raw.enabled !== false,
+    sort: Number.isInteger(Number(raw.sort)) ? Number(raw.sort) : 0,
+  };
+}
+
+function loadSettings() {
+  try {
+    const stamp = statSync(settingsFile).mtimeMs;
+    if (settingsCache.data && settingsCache.mtime === stamp) return settingsCache.data;
+    const data = normalizeSettings(JSON.parse(readFileSync(settingsFile, "utf8")));
+    settingsCache = { mtime: stamp, data };
+    return data;
+  } catch {
+    const seeded = envSettings();
+    if (seeded.panels.length || seeded.payment.merchantId || seeded.payment.secret) {
+      saveSettings(seeded);
+      return loadSettings();
+    }
+    return seeded;
+  }
+}
+
+function saveSettings(data) {
+  const next = normalizeSettings(data);
+  mkdirSync(dirname(settingsFile), { recursive: true, mode: 0o700 });
+  writeFileSync(settingsFile, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+  chmodSync(settingsFile, 0o600);
+  settingsCache = { mtime: statSync(settingsFile).mtimeMs, data: next };
+  return next;
+}
+
+function paymentConfig() {
+  if (existsSync(settingsFile)) return loadSettings().payment;
+  return envSettings().payment;
+}
+
+function savedPanels() {
+  return loadSettings().panels.slice().sort((a, b) => a.sort - b.sort || a.title.localeCompare(b.title, "ru"));
+}
+
+function panelReady(panel) {
+  return Boolean(panel && panel.enabled && panel.baseUrl && (panel.apiToken || (panel.username && panel.password)) && parseInboundIds(panel.inboundIds).length && panel.maxClients > 0);
+}
+
+function readyPanels() {
+  const saved = savedPanels().filter(panelReady);
+  if (saved.length || existsSync(settingsFile)) return saved;
+  return envSettings().panels.filter(panelReady);
+}
+
+function defaultPanel() {
+  return readyPanels()[0] || null;
+}
+
+function runOnPanel(panel, fn) {
+  return panelStore.run(panel, fn);
+}
+
+function panelState() {
+  const active = panelStore.getStore();
+  if (active) return describePanel(active);
+  const fallback = defaultPanel();
+  if (fallback) return describePanel(fallback);
+  if (existsSync(settingsFile)) return describePanel({ id: "", baseUrl: "", inboundIds: "", flow: "xtls-rprx-vision" });
+  return describePanel({
+    id: "env",
+    baseUrl: env("XUI_BASE_URL"),
+    apiToken: env("XUI_API_TOKEN"),
+    username: env("XUI_USERNAME"),
+    password: env("XUI_PASSWORD"),
+    inboundIds: env("XUI_INBOUND_ID"),
+    subBaseUrl: env("XUI_SUB_BASE_URL"),
+    insecureTls: env("XUI_INSECURE_TLS") === "1",
+    flow: process.env.XUI_FLOW === undefined ? "xtls-rprx-vision" : process.env.XUI_FLOW.trim(),
+  });
+}
+
+function describePanel(panel) {
+  return {
+    id: panel.id || "",
+    baseUrl: String(panel.baseUrl || "").replace(/\/$/, ""),
+    token: String(panel.apiToken || "").trim(),
+    username: String(panel.username || "").trim(),
+    password: String(panel.password || ""),
+    inboundIds: parseInboundIds(panel.inboundIds),
+    subBaseUrl: String(panel.subBaseUrl || "").replace(/\/$/, ""),
+    insecure: panel.insecureTls === true,
+    flow: panel.flow === "none" ? "" : String(panel.flow ?? "xtls-rprx-vision").trim(),
+  };
+}
+
+function parseInboundIds(value) {
+  return String(value || "").split(",").map((part) => Number(part.trim())).filter((item) => Number.isInteger(item) && item > 0);
+}
+
+function panelMemoryBucket() {
+  const id = panelState().id || "env";
+  panelMemory.__lotByPanel ??= {};
+  panelMemory.__lotByPanel[id] ??= {};
+  return panelMemory.__lotByPanel[id];
+}
+
 function plategaConfigured() {
-  return Boolean(env("PLATEGA_MERCHANT_ID") && env("PLATEGA_SECRET"));
+  const payment = paymentConfig();
+  return Boolean(payment.merchantId && payment.secret);
 }
 
 function plategaMethod() {
-  const value = Number(env("PLATEGA_PAYMENT_METHOD") || "2");
-  return [2, 3, 11, 12, 13, 14].includes(value) ? value : 2;
+  const value = Number(paymentConfig().method || "2");
+  return paymentMethods.includes(value) ? value : 2;
 }
 
 function plategaEndpoint() {
-  const fallback = "https://app.platega.io/transaction/process";
-  const base = env("PLATEGA_API_BASE");
+  const fallback = "https://api.payplatform.cc/transaction/process";
+  const base = paymentConfig().apiBase;
+
   if (!base) return fallback;
+
   try {
     const url = new URL(base);
-    if (url.protocol === "http:" && url.hostname === "127.0.0.1") return `${url.origin}/transaction/process`;
-    if (url.protocol === "https:" && /(^|\.)platega\.io$/.test(url.hostname)) return `${url.origin}/transaction/process`;
+
+    if (
+      url.protocol === "https:" &&
+      url.hostname === "api.payplatform.cc"
+    ) {
+      return `${url.origin}/transaction/process`;
+    }
   } catch {
     return fallback;
   }
+
   return fallback;
 }
 
 function inboundIds() {
-  return env("XUI_INBOUND_ID").split(",").map((part) => Number(part.trim())).filter((value) => Number.isInteger(value) && value > 0);
+  return panelState().inboundIds;
 }
 
 function xuiConfigured() {
-  return Boolean(env("XUI_BASE_URL") && (env("XUI_API_TOKEN") || (env("XUI_USERNAME") && env("XUI_PASSWORD"))) && inboundIds().length);
+  return readyPanels().length > 0;
 }
 
 function mailConfigured() {
   return Boolean(env("SMTP_HOST") && env("SMTP_FROM"));
+}
+
+function cleanDomain(value) {
+  const host = String(value || "").trim().toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//, "").replace(/[/?#].*$/, "").replace(/\.$/, "");
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(host)) return "";
+  if (host.includes("..") || /^\d+\.\d+\.\d+\.\d+$/.test(host)) return "";
+  return host === "lotvkno.top" ? "lotvknp.top" : host;
+}
+
+function mailDomain() {
+  const saved = existsSync(settingsFile) ? cleanDomain(loadSettings().mail?.domain) : "";
+  return saved || cleanDomain(env("MAIL_DOMAIN")) || "lotvknp.top";
+}
+
+function loginFrom() {
+  const domain = mailDomain();
+  return domain ? `LotVPN <noreply@${domain}>` : "";
+}
+
+function cabinetUrl() {
+  const host = cleanDomain(env("SITE_HOST")) || mailDomain();
+  return host ? `https://${host}/cabinet` : "";
+}
+
+function sendPhpMail({ to, subject, text, from, html = "", qr }) {
+  return new Promise((resolve, reject) => {
+    const args = [];
+    if (process.env.LOTWEB_SENDMAIL_PATH) args.push("-d", `sendmail_path=${process.env.LOTWEB_SENDMAIL_PATH}`);
+    args.push(join(root, "mail", "send.php"));
+    const child = spawn("php", args, { stdio: ["pipe", "ignore", "pipe"] });
+    const timer = setTimeout(() => child.kill(), 15000);
+    let errorText = "";
+    child.stderr.on("data", (chunk) => {
+      errorText += chunk.toString();
+    });
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error(errorText.trim() || "mail failed"));
+    });
+    const payload = { to, subject, text, from };
+    if (html) payload.html = html;
+    if (qr) payload.qr = Buffer.from(qr).toString("base64");
+    child.stdin.end(JSON.stringify(payload));
+  });
+}
+
+function mailErrorText(error) {
+  if (error instanceof Error && error.code === "ENOENT") return "На сервере нет PHP, письмо не отправилось.";
+  const detail = error instanceof Error ? error.message : "";
+  if (/mail\(\) failed|mail failed|sendmail/i.test(detail)) return "На сервере нет программы отправки почты. Запустите ./install.sh start от root: она ставит Postfix, и письмо уходит с noreply@lotvknp.top.";
+  return "Не удалось отправить письмо. Попробуйте ещё раз.";
 }
 
 function adminEmails() {
@@ -233,16 +508,13 @@ function liveCheckout() {
 }
 
 function xuiFlow() {
-  if (process.env.XUI_FLOW === undefined) return "xtls-rprx-vision";
-  if (process.env.XUI_FLOW === "none") return "";
-  return process.env.XUI_FLOW.trim();
+  return panelState().flow;
 }
 
 function subscriptionBase() {
-  const explicit = env("XUI_SUB_BASE_URL").replace(/\/$/, "");
-  if (explicit) return explicit;
-  const panel = env("XUI_BASE_URL").replace(/\/$/, "");
-  return panel ? `${panel}/sub` : "";
+  const state = panelState();
+  if (state.subBaseUrl) return state.subBaseUrl;
+  return state.baseUrl ? `${state.baseUrl}/sub` : "";
 }
 
 function cleanSubPath(value) {
@@ -254,7 +526,7 @@ function cleanSubPath(value) {
 
 function panelSecretPath() {
   try {
-    const part = new URL(env("XUI_BASE_URL")).pathname.split("/").filter(Boolean)[0] || "";
+    const part = new URL(panelState().baseUrl).pathname.split("/").filter(Boolean)[0] || "";
     if (!part || part === "panel" || part === "sub" || part === "json") return "";
     return `/${part}`;
   } catch {
@@ -276,91 +548,324 @@ function subscriptionLink(root, subId) {
   return safeHttp(`${String(root).replace(/\/$/, "")}/${encodeURIComponent(id)}`);
 }
 
-async function subscriptionRoot() {
-  const cached = panelMemory.__lotSubRoot;
+async function panelSettings() {
+  const bucket = panelMemoryBucket();
+  const cached = bucket.settings;
   if (cached && cached.until > Date.now()) return cached.value;
-  const explicit = env("XUI_SUB_BASE_URL").replace(/\/$/, "");
-  const panelBase = env("XUI_BASE_URL").replace(/\/$/, "");
-  const path = chosenSubPath(null);
-  let value = "";
-  if (!value && path) {
-    let explicitUrl = null;
-    try { if (explicit) explicitUrl = new URL(explicit); } catch { explicitUrl = null; }
-    let panelUrl = null;
-    try { if (panelBase) panelUrl = new URL(panelBase); } catch { panelUrl = null; }
-    const host = explicitUrl?.hostname || panelUrl?.hostname || "";
-    const scheme = (explicitUrl?.protocol || panelUrl?.protocol || "https:").replace(":", "");
-    const port = Number(explicitUrl?.port) || 0;
-    const portBit = port && !((scheme === "https" && port === 443) || (scheme === "http" && port === 80)) ? `:${port}` : "";
-    if (host) value = `${scheme}://${host}${portBit}${path}`;
+  let value = null;
+  try {
+    const result = await panel("/panel/api/setting/all", { method: "POST", body: "{}" });
+    if (result.status === 200 && result.json?.success !== false && result.json.obj && typeof result.json.obj === "object") value = result.json.obj;
+  } catch {
+    value = null;
   }
-  if (!value) value = explicit || (panelBase ? `${panelBase}/sub` : "");
-  panelMemory.__lotSubRoot = { until: Date.now() + (value ? 60_000 : 15_000), value };
+  bucket.settings = { until: Date.now() + 60_000, value };
   return value;
 }
 
-async function sql(text, params = []) {
-  if (databaseUrl !== "") {
-    state.pool ??= new pg.Pool({ connectionString: databaseUrl, max: 5 });
-    return (await state.pool.query(text, params)).rows;
+function subscriptionFromSettings(settings, fallback) {
+  if (!settings || settings.subEnable === false) return fallback;
+  const port = Number(settings.subPort);
+  const path = String(settings.subPath || "").trim();
+  const uri = String(settings.subURI || fallback || "").trim();
+  if (!uri) return fallback;
+  try {
+    const url = new URL(uri);
+    if (path.startsWith("/")) url.pathname = path;
+    if (Number.isInteger(port) && port > 0 && port !== 80 && port !== 443) url.port = String(port);
+    url.search = "";
+    url.hash = "";
+    return url.toString().replace(/\/$/, "");
+  } catch {
+    return fallback;
   }
-  const db = await localDb();
-  return (await db.query(text, params)).rows;
+}
+
+async function subscriptionRoot() {
+  const bucket = panelMemoryBucket();
+  const cached = bucket.subRoot;
+  if (cached && cached.until > Date.now()) return cached.value;
+  const typed = panelState().subBaseUrl;
+  const value = typed || subscriptionFromSettings(await panelSettings(), subscriptionBase()) || subscriptionBase();
+  bucket.subRoot = { until: Date.now() + (value ? 60_000 : 15_000), value };
+  return value;
+}
+
+function toSqliteSchema(statement) {
+  const text = statement.trim();
+  if (/^create sequence\b/i.test(text)) return "";
+  return text
+    .replace(/timestamptz/gi, "text")
+    .replace(/\bbigserial\b/gi, "integer")
+    .replace(/\bboolean\b/gi, "integer")
+    .replace(/\bdefault\s+now\(\)/gi, "default (lot_now())")
+    .replace(/\btrue\b/gi, "1")
+    .replace(/\bfalse\b/gi, "0")
+    .replace(/\badd column if not exists\b/gi, "add column");
+}
+
+function adaptSql(text, params = []) {
+  if (/^alter sequence order_inv_seq restart\b/i.test(text.trim())) {
+    return { sqlText: "update order_inv set value = 1000 where id = 1", params: [] };
+  }
+  let sqlText = text.replace(/::text/gi, "").replace(/\bfor update\b/gi, "");
+  sqlText = sqlText.replace(/now\(\)\s*([+-])\s*interval\s+'(\d+)\s+(\w+)'/gi, (_, sign, amount, unit) => `lot_shift('${sign}', ${amount}, '${unit}')`);
+  sqlText = sqlText.replace(/\bnow\(\)/gi, "lot_now()");
+  sqlText = sqlText.replace(/nextval\('order_inv_seq'\)/gi, "lot_next_inv()");
+  const ordered = [];
+  let seen = false;
+  sqlText = sqlText.replace(/\$(\d+)/g, (_, index) => {
+    seen = true;
+    ordered.push(params[Number(index) - 1]);
+    return "?";
+  });
+  return { sqlText, params: seen ? ordered : params };
+}
+
+function sqliteRows(db, text, params = []) {
+  const adapted = adaptSql(text, params.map(sqliteValue));
+  const statement = db.prepare(adapted.sqlText);
+  const args = adapted.params;
+  const reads = /^\s*(select|with|pragma)\b/i.test(adapted.sqlText) || /\breturning\b/i.test(adapted.sqlText);
+  if (!reads) {
+    if (args.length) statement.run(...args);
+    else statement.run();
+    return [];
+  }
+  const list = args.length ? statement.all(...args) : statement.all();
+  return list.map((row) => ({ ...row }));
+}
+
+function shiftIso(sign, amount, unit) {
+  const name = String(unit || "").toLowerCase().replace(/s$/, "");
+  const scale = { second: 1000, minute: 60_000, hour: 3_600_000, day: 86_400_000 }[name] || 0;
+  const direction = String(sign).includes("-") ? -1 : 1;
+  return new Date(Date.now() + direction * Number(amount) * scale).toISOString();
+}
+
+function openSqlite() {
+  mkdirSync(dirname(sqliteFile), { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(sqliteFile);
+  chmodSync(sqliteFile, 0o600);
+  db.exec("pragma foreign_keys = on");
+  db.function("lot_now", () => new Date().toISOString());
+  db.function("lot_shift", (sign, amount, unit) => shiftIso(sign, amount, unit));
+  db.function("lot_next_inv", () => {
+    const row = db.prepare("select value from order_inv where id = 1").get();
+    const next = Number(row?.value ?? 1000);
+    db.prepare("update order_inv set value = ? where id = 1").run(next + 1);
+    return next;
+  });
+  for (const statement of SCHEMA) {
+    const text = toSqliteSchema(statement);
+    if (!text) continue;
+    try {
+      db.exec(text);
+    } catch (error) {
+      if (!/duplicate column name/i.test(error instanceof Error ? error.message : "")) throw error;
+    }
+  }
+  db.exec("create table if not exists order_inv (id integer primary key, value integer not null)");
+  db.prepare("insert into order_inv (id, value) values (1, 1000) on conflict (id) do nothing").run();
+  state.sqlite = db;
+}
+
+let sqliteQueue = Promise.resolve();
+
+function enqueueSqlite(fn) {
+  const run = sqliteQueue.then(fn, fn);
+  sqliteQueue = run.then(() => {}, () => {});
+  return run;
+}
+
+async function sql(text, params = []) {
+  return enqueueSqlite(() => sqliteRows(state.sqlite, text, params));
 }
 
 async function transaction(fn) {
-  if (databaseUrl !== "") {
-    state.pool ??= new pg.Pool({ connectionString: databaseUrl, max: 5 });
-    const client = await state.pool.connect();
+  return enqueueSqlite(async () => {
+    const db = state.sqlite;
+    db.exec("begin");
     try {
-      await client.query("begin");
-      const result = await fn(async (text, params = []) => (await client.query(text, params)).rows);
-      await client.query("commit");
+      const result = await fn(async (text, params = []) => sqliteRows(db, text, params));
+      db.exec("commit");
       return result;
     } catch (error) {
-      await client.query("rollback");
+      db.exec("rollback");
       throw error;
-    } finally {
-      client.release();
     }
-  }
-  const db = await localDb();
-  await db.exec("begin");
-  try {
-    const result = await fn(async (text, params = []) => (await db.query(text, params)).rows);
-    await db.exec("commit");
-    return result;
-  } catch (error) {
-    await db.exec("rollback");
-    throw error;
-  }
-}
-
-async function localDb() {
-  state.local ??= startLocal().catch((error) => {
-    state.local = undefined;
-    throw error;
   });
-  return state.local;
 }
 
-async function startLocal() {
-  const db = new PGlite();
-  for (const statement of SCHEMA) await db.exec(statement);
-  await ensureCatalog(async (text, params = []) => (await db.query(text, params)).rows);
-  return db;
+function sqliteValue(value) {
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value === "boolean") return value ? 1 : 0;
+  if (typeof value === "bigint") return Number(value);
+  return value ?? null;
 }
 
-async function applyPostgresSchema() {
-  if (!databaseUrl) return;
-  const client = new pg.Client({ connectionString: process.env.DATABASE_URL_UNPOOLED?.trim() || databaseUrl });
-  await client.connect();
+async function importPostgres() {
+  if (!databaseUrl || !state.sqlite) return;
+  const marked = state.sqlite.prepare("select value from shop_meta where key = 'pg-import'").get();
+  if (marked?.value === "1") return;
+  const client = new pg.Client({
+    connectionString: process.env.DATABASE_URL_UNPOOLED?.trim() || databaseUrl,
+    connectionTimeoutMillis: 8000,
+  });
   try {
-    for (const statement of SCHEMA) await client.query(statement);
-    await ensureCatalog(async (text, params = []) => (await client.query(text, params)).rows);
+    await client.connect();
+  } catch {
+    console.error("Postgres не прочитан, сайт продолжает работу с файлом data/shop.db");
+    try { await client.end(); } catch { /* connection was not opened */ }
+    return;
+  }
+  try {
+    const users = await client.query("select count(*)::int as count from users");
+    const orders = await client.query("select count(*)::int as count from orders");
+    const hasRows = Number(users.rows[0]?.count || 0) + Number(orders.rows[0]?.count || 0) > 0;
+    if (hasRows) {
+      const tables = ["users", "plans", "vpn_keys", "orders", "sessions", "shop_meta"];
+      state.sqlite.exec("pragma foreign_keys = off");
+      state.sqlite.exec("begin");
+      try {
+        for (const table of ["orders", "sessions", "vpn_keys", "plans", "users", "shop_meta"]) state.sqlite.exec(`delete from ${table}`);
+        for (const table of tables) {
+          const result = await client.query(`select * from ${table}`);
+          for (const row of result.rows) {
+            const columns = Object.keys(row);
+            const placeholders = columns.map(() => "?").join(",");
+            const values = columns.map((column) => sqliteValue(row[column]));
+            state.sqlite.prepare(`insert into ${table} (${columns.join(",")}) values (${placeholders})`).run(...values);
+          }
+        }
+        const maxInv = state.sqlite.prepare("select max(inv_id) as max_inv from orders").get();
+        const nextInv = Number(maxInv?.max_inv || 999) + 1;
+        if (nextInv > 1000) state.sqlite.prepare("update order_inv set value = ? where id = 1").run(nextInv);
+        state.sqlite.exec("commit");
+      } catch (error) {
+        state.sqlite.exec("rollback");
+        throw error;
+      } finally {
+        state.sqlite.exec("pragma foreign_keys = on");
+      }
+    }
+    state.sqlite.prepare("insert into shop_meta (key, value) values ('pg-import', '1') on conflict (key) do update set value = excluded.value").run();
   } finally {
     await client.end();
   }
+}
+
+const backupLimit = 32 * 1024 * 1024;
+const backupTables = ["users", "plans", "vpn_keys", "orders", "sessions", "shop_meta", "order_inv"];
+
+function readBodyBuffer(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(Object.assign(new Error("too large"), { status: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+function backupCounts(file) {
+  const size = statSync(file).size;
+  if (size === 0 || size > backupLimit) throw Object.assign(new Error("Файл копии пустой или больше 32 МБ"), { status: 400 });
+  const header = readFileSync(file).subarray(0, 16);
+  if (size < 16 || header.toString("utf8", 0, 15) !== "SQLite format 3") throw Object.assign(new Error("Это не файл базы SQLite"), { status: 400 });
+  let db;
+  try {
+    db = new DatabaseSync(file, { readOnly: true });
+  } catch {
+    throw Object.assign(new Error("Файл базы не открывается"), { status: 400 });
+  }
+  try {
+    const integrity = db.prepare("pragma integrity_check").get();
+    if (integrity?.integrity_check !== "ok") throw Object.assign(new Error("Файл базы повреждён"), { status: 400 });
+    const names = new Set(db.prepare("select name from sqlite_master where type = 'table'").all().map((row) => row.name));
+    if (backupTables.some((table) => !names.has(table))) throw Object.assign(new Error("В файле нет таблиц магазина"), { status: 400 });
+    const count = (table) => Number(db.prepare(`select count(*) as count from ${table}`).get().count);
+    return { users: count("users"), keys: count("vpn_keys"), orders: count("orders"), plans: count("plans") };
+  } finally {
+    db.close();
+  }
+}
+
+async function createBackup() {
+  return enqueueSqlite(() => {
+    const dest = join(tmpdir(), `lotweb-${randomBytes(8).toString("hex")}.db`);
+    try {
+      state.sqlite.exec(`vacuum into '${dest.replaceAll("'", "''")}'`);
+      return readFileSync(dest);
+    } finally {
+      if (existsSync(dest)) unlinkSync(dest);
+    }
+  });
+}
+
+async function restoreBackup(bytes) {
+  if (!Buffer.isBuffer(bytes) || bytes.length < 16 || bytes.length > backupLimit) {
+    return { error: "Файл копии пустой или больше 32 МБ", status: 400 };
+  }
+  const incoming = join(tmpdir(), `lotweb-restore-${randomBytes(8).toString("hex")}.db`);
+  writeFileSync(incoming, bytes, { mode: 0o600 });
+  let counts;
+  try {
+    counts = backupCounts(incoming);
+  } catch (error) {
+    if (existsSync(incoming)) unlinkSync(incoming);
+    return { error: error instanceof Error ? error.message : "Файл копии не подошёл", status: error.status || 400 };
+  }
+  const previous = `${sqliteFile}.previous`;
+  try {
+    await enqueueSqlite(() => {
+      try { state.sqlite?.close(); } catch { /* The file is replaced below. */ }
+      state.sqlite = null;
+      if (existsSync(sqliteFile)) copyFileSync(sqliteFile, previous);
+      copyFileSync(incoming, sqliteFile);
+      chmodSync(sqliteFile, 0o600);
+      try {
+        openSqlite();
+      } catch (error) {
+        if (existsSync(previous)) copyFileSync(previous, sqliteFile);
+        openSqlite();
+        throw error;
+      } finally {
+        if (existsSync(previous)) unlinkSync(previous);
+      }
+    });
+  } finally {
+    if (existsSync(incoming)) unlinkSync(incoming);
+  }
+  return { ok: true, ...counts };
+}
+
+async function keepAdminSession(req, user) {
+  const token = readCookies(req)[SESSION] || "";
+  if (!token || !user?.email) return;
+  const hash = sha(token);
+  const existing = await sql("select id from sessions where token_hash = $1", [hash]);
+  if (existing[0]) return;
+  const owners = await sql("select id from users where email = $1", [user.email]);
+  let userId = owners[0]?.id;
+  if (!userId) {
+    userId = nid();
+    await sql("insert into users (id, email) values ($1, $2)", [userId, user.email]);
+  }
+  await sql("insert into sessions (id, user_id, token_hash, expires_at) values ($1,$2,$3,$4)", [
+    nid(),
+    userId,
+    hash,
+    new Date(Date.now() + 30 * DAY).toISOString(),
+  ]);
 }
 
 async function ensureCatalog(query) {
@@ -411,7 +916,7 @@ function safeNext(value) {
   try {
     const url = new URL(value, "http://local");
     if (url.origin !== "http://local") return "/cabinet";
-    if (url.pathname === "/cabinet" || url.pathname.startsWith("/pay/")) return `${url.pathname}${url.search}`;
+    if (url.pathname === "/cabinet" || url.pathname === "/admin" || url.pathname.startsWith("/pay/")) return `${url.pathname}${url.search}`;
   } catch {
     return "/cabinet";
   }
@@ -474,8 +979,23 @@ async function sendMail(to, subject, text, html) {
 async function requestLogin({ emailRaw, next, ip }) {
   const email = normalizeEmail(emailRaw);
   if (!email) return { error: "Введите почту целиком, например name@mail.ru", status: 400 };
+  const from = loginFrom();
+  if (!from) return { error: "Не задан домен, с которого уходит письмо.", status: 503 };
   if (await limited(email, ip)) return { error: "Слишком много попыток. Попробуйте через 15 минут.", status: 429 };
-  return openSession(email, next);
+  const code = String(randomInt(0, 1000000)).padStart(6, "0");
+  const text = `Код для входа в LotVPN: ${code}\n\nОн действует 10 минут. Если вы не запрашивали вход, это письмо можно не читать.`;
+  try {
+    await sendPhpMail({ to: email, subject: "Код для входа в LotVPN", text, from });
+  } catch (error) {
+    console.error("login mail failed");
+    return { error: mailErrorText(error), status: 502 };
+  }
+  await sql("update login_codes set used_at = now() where email = $1 and used_at is null", [email]);
+  await sql(
+    "insert into login_codes (id, email, code_hash, token_hash, next_path, expires_at) values ($1,$2,$3,$4,$5,$6)",
+    [nid(), email, sha(`${email}:${code}`), sha(randomBytes(16).toString("hex")), safeNext(next), new Date(Date.now() + 10 * 60 * 1000).toISOString()],
+  );
+  return { ok: true, email };
 }
 
 async function limited(email, ip) {
@@ -551,8 +1071,9 @@ async function destroySession(req) {
 
 function assertOk(result, fallback) {
   if (result.status >= 200 && result.status < 300 && result.json?.success !== false) return;
-  const msg = typeof result.json?.msg === "string" ? result.json.msg.slice(0, 180) : "";
-  throw new Error(msg || fallback);
+  const msg = typeof result.json?.msg === "string" ? result.json.msg.replace(/\s+/g, " ").trim() : "";
+  if (msg) throw new Error(msg.slice(0, 180));
+  throw new Error(`${fallback}. Панель ответила HTTP ${result.status || 0}.`);
 }
 
 function safeHttp(value) {
@@ -571,7 +1092,7 @@ function isShareLink(value) {
 }
 
 function panelFetch(url, init = {}) {
-  if (env("XUI_INSECURE_TLS") !== "1" || !url.startsWith("https:")) return fetch(url, init);
+  if (!panelState().insecure || !url.startsWith("https:")) return fetch(url, init);
   return new Promise((resolve, reject) => {
     const target = new URL(url);
     const headers = {};
@@ -604,11 +1125,12 @@ function panelFetch(url, init = {}) {
 }
 
 async function panel(path, init, retry = true) {
-  const base = env("XUI_BASE_URL").replace(/\/$/, "");
+  const state = panelState();
+  const base = state.baseUrl;
   const headers = new Headers(init?.headers);
   headers.set("accept", "application/json");
   if (init?.body && !headers.has("content-type")) headers.set("content-type", "application/json");
-  const token = env("XUI_API_TOKEN");
+  const token = state.token;
   if (token) headers.set("authorization", `Bearer ${token}`);
   else headers.set("cookie", await panelCookie());
   const controller = new AbortController();
@@ -616,7 +1138,7 @@ async function panel(path, init, retry = true) {
   try {
     const response = await panelFetch(`${base}${path}`, { ...init, headers, cache: "no-store", redirect: "manual", signal: controller.signal });
     if ((response.status === 401 || response.status === 403 || response.status === 302) && retry && !token) {
-      panelMemory.__lotXuiCookie = undefined;
+      panelMemoryBucket().cookie = undefined;
       return panel(path, init, false);
     }
     const text = await response.text();
@@ -627,26 +1149,28 @@ async function panel(path, init, retry = true) {
     return { status: response.status, json };
   } catch (error) {
     const code = error?.cause?.code || error?.name || "сеть";
-    throw new Error(`Нет связи с панелью 3x-ui (${code}). Если сертификат самоподписанный, добавьте XUI_INSECURE_TLS=1.`);
+    throw new Error(`Нет связи с панелью 3x-ui (${code}). Если сертификат самоподписанный, включите это в карточке панели.`);
   } finally {
     clearTimeout(timer);
   }
 }
 
 async function panelCookie() {
-  const cached = panelMemory.__lotXuiCookie;
+  const bucket = panelMemoryBucket();
+  const cached = bucket.cookie;
   if (cached && cached.until > Date.now()) return cached.value;
-  const response = await panelFetch(`${env("XUI_BASE_URL").replace(/\/$/, "")}/login`, {
+  const state = panelState();
+  const response = await panelFetch(`${state.baseUrl}/login`, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json" },
-    body: JSON.stringify({ username: process.env.XUI_USERNAME, password: process.env.XUI_PASSWORD }),
+    body: JSON.stringify({ username: state.username, password: state.password }),
     cache: "no-store",
     redirect: "manual",
   });
   const pieces = typeof response.headers.getSetCookie === "function" ? response.headers.getSetCookie() : [];
   const value = pieces.map((cookie) => cookie.split(";")[0]).filter(Boolean).join("; ");
   if (!value || response.status >= 400) throw new Error("Панель 3x-ui не приняла вход");
-  panelMemory.__lotXuiCookie = { value, until: Date.now() + 20 * 60 * 1000 };
+  bucket.cookie = { value, until: Date.now() + 20 * 60 * 1000 };
   return value;
 }
 
@@ -670,10 +1194,12 @@ function present(client, email, inboundId, panelApi, shareLink, subRoot) {
 }
 
 async function findClient(email) {
-  if (!xuiConfigured()) throw new Error("Панель 3x-ui не подключена");
-  if (!panelMemory.__lotXuiLegacy) {
+  if (!panelState().baseUrl) throw new Error("Панель 3x-ui не подключена");
+  const bucket = panelMemoryBucket();
+  if (!bucket.legacy) {
     const modern = await panel(`/panel/api/clients/get/${encodeURIComponent(email)}`);
-    if (modern.status === 404) panelMemory.__lotXuiLegacy = true;
+    if (modern.status === 404 && !modern.json) bucket.legacy = true;
+    else if (modern.status === 404) return null;
     else if (modern.status === 200 && modern.json?.success === true && modern.json.obj) {
       const obj = modern.json.obj;
       const client = obj.client ?? obj;
@@ -691,24 +1217,25 @@ async function findClient(email) {
 }
 
 function dropPanelCache() {
-  delete panelMemory.__lotXuiInboundCache;
+  delete panelMemoryBucket().inbound;
 }
 
 async function legacyInbound() {
-  const cached = panelMemory.__lotXuiInboundCache;
+  const bucket = panelMemoryBucket();
+  const cached = bucket.inbound;
   if (cached && cached.until > Date.now()) return cached.value;
   const inboundId = inboundIds()[0];
   const result = await panel(`/panel/api/inbounds/get/${inboundId}`);
   let value = null;
-  if (result.status !== 404 && result.json?.success === true && typeof result.json.obj?.settings === "string") {
+  if (result.status !== 404 && result.json?.success === true && result.json.obj?.settings != null) {
     try {
-      const settings = JSON.parse(result.json.obj.settings);
-      value = { inboundId, clients: Array.isArray(settings.clients) ? settings.clients : [] };
+      const settings = typeof result.json.obj.settings === "string" ? JSON.parse(result.json.obj.settings) : result.json.obj.settings;
+      value = settings && typeof settings === "object" ? { inboundId, clients: Array.isArray(settings.clients) ? settings.clients : [] } : null;
     } catch {
       value = null;
     }
   }
-  panelMemory.__lotXuiInboundCache = { until: Date.now() + 4000, value };
+  bucket.inbound = { until: Date.now() + 4000, value };
   return value;
 }
 
@@ -753,10 +1280,20 @@ async function freshClientEmail(userEmail) {
   for (let index = 1; index <= 40; index += 1) {
     const name = panelName(userEmail, index);
     if (taken.has(name)) continue;
-    if (xuiConfigured() && (await findClient(name))) continue;
+    if (panelState().baseUrl && (await findClient(name))) continue;
     return name;
   }
   throw new Error("Не удалось подобрать свободное имя ключа по этой почте");
+}
+
+async function firstShareLink(email) {
+  try {
+    const result = await panel(`/panel/api/clients/links/${encodeURIComponent(email)}`);
+    const list = Array.isArray(result.json?.obj) ? result.json.obj : [];
+    return list.find((item) => isShareLink(item)) || "";
+  } catch {
+    return "";
+  }
 }
 
 async function issueClient(input) {
@@ -779,7 +1316,8 @@ async function issueClient(input) {
     comment: input.comment,
     ...(flow ? { flow } : {}),
   };
-  if (!panelMemory.__lotXuiLegacy) {
+  const bucket = panelMemoryBucket();
+  if (!bucket.legacyAdd) {
     const modern = await panel("/panel/api/clients/add", {
       method: "POST",
       body: JSON.stringify({ client: payload, inboundIds: inboundIds() }),
@@ -789,9 +1327,10 @@ async function issueClient(input) {
       dropPanelCache();
       const created = await findClient(input.email);
       if (!created) throw new Error("Панель не вернула созданный ключ");
+      if (!created.shareLink) created.shareLink = await firstShareLink(input.email);
       return created;
     }
-    panelMemory.__lotXuiLegacy = true;
+    bucket.legacyAdd = true;
   }
   const legacy = await panel("/panel/api/inbounds/addClient", {
     method: "POST",
@@ -805,6 +1344,7 @@ async function issueClient(input) {
   dropPanelCache();
   const created = await findClient(input.email);
   if (!created) throw new Error("Панель не вернула созданный ключ");
+  if (!created.shareLink) created.shareLink = await firstShareLink(input.email);
   return created;
 }
 
@@ -861,7 +1401,8 @@ async function updateClient(current, overrides) {
     enable: current.enable !== false,
     ...overrides,
   });
-  if (current.panelApi === "clients" && !panelMemory.__lotXuiLegacy) {
+  const bucket = panelMemoryBucket();
+  if (current.panelApi === "clients" && !bucket.legacy) {
     const modern = await panel(`/panel/api/clients/update/${encodeURIComponent(current.email)}`, {
       method: "POST",
       body: JSON.stringify(next),
@@ -871,7 +1412,7 @@ async function updateClient(current, overrides) {
       dropPanelCache();
       return (await findClient(next.email)) ?? present({ ...current.raw, ...next }, next.email, current.inboundId, current.panelApi, current.shareLink, await subscriptionRoot());
     }
-    panelMemory.__lotXuiLegacy = true;
+    bucket.legacy = true;
   }
   const legacy = await panel(`/panel/api/inbounds/updateClient/${encodeURIComponent(current.uuid)}`, {
     method: "POST",
@@ -963,7 +1504,7 @@ async function savePlan(input) {
   if (!PLAN_RE.test(id)) return { error: "Код тарифа: латинские буквы и цифры, до 32 знаков", status: 400 };
   if (title.length < 1 || title.length > 80) return { error: "Название от 1 до 80 символов", status: 400 };
   if (!Number.isInteger(days) || days < 1 || days > 3650) return { error: "Срок от 1 до 3650 дней", status: 400 };
-  if (!Number.isInteger(price) || price < 1 || price > PAYMENT_MAX_RUB) return { error: "Цена от 1 до 10 000 ₽. Один платёж не может быть больше этой суммы.", status: 400 };
+  if (!Number.isInteger(price) || price < 1 || price > PAYMENT_MAX_RUB) return { error: "Платёжная система не проводит платёж на эту сумму.", status: 400 };
   if (!Number.isInteger(traffic) || traffic < 0 || traffic > 100_000) return { error: "Трафик укажите числом гигабайт. 0 значит без лимита.", status: 400 };
   if (!Number.isInteger(sort) || sort < 0 || sort > 10_000) return { error: "Порядок от 0 до 10000", status: 400 };
   if (input.create) {
@@ -983,10 +1524,155 @@ async function savePlan(input) {
   return { ok: true };
 }
 
+function publicPanel(panel, users) {
+  return {
+    id: panel.id,
+    title: panel.title,
+    baseUrl: panel.baseUrl,
+    apiTokenSet: Boolean(panel.apiToken),
+    username: panel.username,
+    passwordSet: Boolean(panel.password),
+    inboundIds: panel.inboundIds,
+    subBaseUrl: panel.subBaseUrl,
+    insecureTls: panel.insecureTls,
+    flow: panel.flow,
+    maxClients: panel.maxClients,
+    enabled: panel.enabled,
+    sort: panel.sort,
+    users,
+  };
+}
+
+async function adminSettingsView() {
+  const settings = existsSync(settingsFile) ? loadSettings() : envSettings();
+  const counts = await panelCounts();
+  const unassigned = counts.get("") || 0;
+  const panels = settings.panels.slice().sort((a, b) => a.sort - b.sort || a.title.localeCompare(b.title, "ru"));
+  const home = Math.max(0, panels.findIndex((panel) => panelReady(panel)));
+  return {
+    payment: {
+      merchantId: settings.payment.merchantId,
+      secretSet: Boolean(settings.payment.secret),
+      method: Number(settings.payment.method) || 2,
+      apiBase: settings.payment.apiBase,
+    },
+    mail: { domain: mailDomain() },
+    panels: panels.map((panel, index) => publicPanel(panel, (counts.get(panel.id) || 0) + (index === home ? unassigned : 0))),
+  };
+}
+
+function savePayment(input) {
+  const current = loadSettings();
+  const merchantId = String(input.merchantId || "").trim();
+  const secret = String(input.secret || "").trim() || current.payment.secret;
+  const method = String(input.method ?? current.payment.method ?? "2").trim();
+  const apiBase = String(input.apiBase || "").trim();
+  if (merchantId && (merchantId.length < 8 || merchantId.length > 80)) return { error: "Проверьте идентификатор магазина", status: 400 };
+  if (secret && secret.length < 8) return { error: "Секрет слишком короткий", status: 400 };
+  if (!paymentMethods.includes(Number(method))) return { error: "Неизвестный способ оплаты", status: 400 };
+  if (apiBase) {
+    try {
+      const url = new URL(apiBase);
+      if (url.protocol !== "https:") return { error: "Адрес API должен начинаться с https://", status: 400 };
+    } catch {
+      return { error: "Адрес API указан неверно", status: 400 };
+    }
+  }
+  saveSettings({ ...current, payment: { merchantId, secret, method, apiBase } });
+  return { ok: true };
+}
+
+function saveMailDomain(input) {
+  const domain = cleanDomain(input.domain);
+  if (!domain) return { error: "Укажите домен, например lotvknp.top", status: 400 };
+  const current = loadSettings();
+  saveSettings({ ...current, mail: { domain } });
+  return { ok: true, domain };
+}
+
+function panelFromInput(input, existing) {
+  const baseUrl = String(input.baseUrl || "").trim();
+  let parsed;
+  try { parsed = new URL(baseUrl); } catch { return { error: "Адрес панели указан неверно", status: 400 }; }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return { error: "Адрес панели должен начинаться с http:// или https://", status: 400 };
+  const inboundIds = parseInboundIds(input.inboundIds);
+  if (!inboundIds.length) return { error: "Укажите номер входящего подключения", status: 400 };
+  const maxClients = Number(input.maxClients);
+  if (!Number.isInteger(maxClients) || maxClients < 1 || maxClients > 100000) return { error: "Лимит пользователей от 1 до 100000", status: 400 };
+  const apiToken = String(input.apiToken || "").trim() || existing?.apiToken || "";
+  const password = input.password ? String(input.password) : (existing?.password || "");
+  const username = String(input.username || "").trim();
+  if (!apiToken && !(username && password)) return { error: "Нужен токен панели или логин с паролем", status: 400 };
+  const subBaseUrl = String(input.subBaseUrl || "").trim();
+  if (subBaseUrl) {
+    try {
+      const url = new URL(subBaseUrl);
+      if (url.protocol !== "https:" && url.protocol !== "http:") return { error: "Адрес подписки указан неверно", status: 400 };
+    } catch {
+      return { error: "Адрес подписки указан неверно", status: 400 };
+    }
+  }
+  const sort = Number(input.sort ?? existing?.sort ?? 0);
+  if (!Number.isInteger(sort) || sort < 0 || sort > 10000) return { error: "Порядок от 0 до 10000", status: 400 };
+  return {
+    panel: normalizePanel({
+      id: existing?.id || String(input.id || "").trim() || nid(),
+      title: String(input.title || "").trim() || "Сервер",
+      baseUrl,
+      apiToken,
+      username,
+      password,
+      inboundIds: inboundIds.join(","),
+      subBaseUrl,
+      insecureTls: input.insecureTls === true || input.insecureTls === "true",
+      flow: String(input.flow || existing?.flow || "xtls-rprx-vision").trim() || "xtls-rprx-vision",
+      maxClients,
+      enabled: input.enabled !== false && input.enabled !== "false" && input.enabled !== 0,
+      sort,
+    }),
+  };
+}
+
+function savePanel(input) {
+  const current = loadSettings();
+  const id = String(input.id || "").trim();
+  const existing = id ? current.panels.find((item) => item.id === id) : null;
+  if (id && !existing) return { error: "Панель не найдена", status: 404 };
+  const built = panelFromInput(input, existing);
+  if (built.error) return built;
+  const panels = existing ? current.panels.map((item) => item.id === existing.id ? built.panel : item) : [...current.panels, built.panel];
+  saveSettings({ ...current, panels });
+  return { ok: true };
+}
+
+function deletePanel(id) {
+  const current = loadSettings();
+  if (!current.panels.some((item) => item.id === id)) return { error: "Панель не найдена", status: 404 };
+  saveSettings({ ...current, panels: current.panels.filter((item) => item.id !== id) });
+  return { ok: true };
+}
+
+async function testPanel(input) {
+  const current = existsSync(settingsFile) ? loadSettings() : envSettings();
+  const existing = current.panels.find((item) => item.id === input.id);
+  const built = panelFromInput({ ...input, enabled: true, maxClients: input.maxClients || existing?.maxClients || 100 }, existing);
+  if (built.error) return built;
+  try {
+    const result = await runOnPanel(built.panel, () => panel("/panel/api/inbounds/list"));
+    if (result.status >= 200 && result.status < 300 && result.json?.success !== false) {
+      const count = Array.isArray(result.json?.obj) ? result.json.obj.length : 0;
+      return { ok: true, message: count ? `Панель отвечает. Входящих подключений: ${count}.` : "Панель отвечает." };
+    }
+    return { error: "Панель не приняла запрос. Проверьте адрес, токен и номер входящего.", status: 502 };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Нет связи с панелью", status: 502 };
+  }
+}
+
 async function listKeys(userId) {
   const rows = await sql(
     `select id, label, expires_at, subscription_url, share_link, demo, traffic_gb, created_at,
-            client_email, client_uuid, sub_id, panel_api, inbound_id, enabled
+            client_email, client_uuid, sub_id, panel_api, panel_id, inbound_id, enabled
      from vpn_keys where user_id = $1 order by created_at`,
     [userId],
   );
@@ -1010,9 +1696,50 @@ function storedView(key, stale = false) {
   return { ...key, status: stale ? "stale" : status, active: status === "active", unlimited: false };
 }
 
+async function panelCounts() {
+  const rows = await sql("select coalesce(panel_id, '') as panel_id, count(*)::text as count from vpn_keys where demo = false group by panel_id");
+  return new Map(rows.map((row) => [row.panel_id || "", Number(row.count)]));
+}
+
+async function choosePanel() {
+  const panels = readyPanels();
+  if (!panels.length) return null;
+  const counts = await panelCounts();
+  const unassigned = counts.get("") || 0;
+  const open = panels.map((panel, index) => {
+    const used = (counts.get(panel.id) || 0) + (index === 0 ? unassigned : 0);
+    return { panel, used, load: used / panel.maxClients };
+  }).filter((item) => item.used < item.panel.maxClients);
+  open.sort((a, b) => a.load - b.load || a.panel.sort - b.panel.sort);
+  return open[0]?.panel || null;
+}
+
+async function resolvePanelForKey(key) {
+  const panels = readyPanels();
+  const known = panels.find((item) => item.id === key?.panel_id);
+  if (known) return known;
+  if (key?.client_email && key.panel_api !== "demo") {
+    for (const item of panels) {
+      const found = await runOnPanel(item, async () => {
+        try { return await findClient(key.client_email); } catch { return null; }
+      });
+      if (found) {
+        if (key.id) await sql("update vpn_keys set panel_id = $2 where id = $1 and panel_id = ''", [key.id, item.id]);
+        return item;
+      }
+    }
+  }
+  return panels[0] || null;
+}
+
 async function syncKey(key, wantedName) {
   if (!key) return null;
   if (key.demo || key.panel_api === "demo" || !xuiConfigured()) return storedView(key);
+  if (!panelStore.getStore()) {
+    const panel = await resolvePanelForKey(key);
+    if (!panel) return storedView(key, true);
+    return runOnPanel(panel, () => syncKey(key, wantedName));
+  }
   try {
     let client = await findClient(key.client_email);
     if (!client) return { ...key, status: "missing", active: false, unlimited: false };
@@ -1037,7 +1764,7 @@ async function syncKey(key, wantedName) {
     const enabled = client.enable !== false;
     const expiresAt = unlimited ? key.expires_at : new Date(client.expiresAtMs).toISOString();
     const subscription = client.subscriptionUrl || key.subscription_url;
-    const share = client.shareLink || "";
+    const share = client.shareLink || key.share_link || "";
     await sql(
       `update vpn_keys set expires_at = $2, subscription_url = $3, share_link = $4, sub_id = $5, client_uuid = $6,
        enabled = $7, inbound_id = $8, label = $9 where id = $1`,
@@ -1065,7 +1792,7 @@ async function createOrder({ userId, planId, kind, keyId }) {
   const plan = plans[0];
   if (!plan) return { error: "Такого тарифа нет", status: 400 };
   if (!Number.isInteger(Number(plan.price_rub)) || Number(plan.price_rub) < 1 || Number(plan.price_rub) > PAYMENT_MAX_RUB) {
-    return { error: "Сумма одного платежа не может быть больше 10 000 ₽", status: 400 };
+    return { error: "Платёжная система не проводит платёж на эту сумму.", status: 400 };
   }
   let savedKey = null;
   if (kind === "renew") {
@@ -1073,6 +1800,8 @@ async function createOrder({ userId, planId, kind, keyId }) {
     const keys = await sql("select id from vpn_keys where id = $1 and user_id = $2", [keyId, userId]);
     if (!keys[0]) return { error: "Этот ключ вам не принадлежит", status: 404 };
     savedKey = keys[0].id;
+  } else if (xuiConfigured() && !(await choosePanel())) {
+    return { error: "Свободных мест на серверах нет. Напишите в поддержку.", status: 503 };
   }
   const pending = await sql(
     "select count(*)::text as count from orders where user_id = $1 and status = 'pending' and created_at > now() - interval '1 day'",
@@ -1111,7 +1840,16 @@ async function getOrderById(orderId) {
 function plategaRedirect(value) {
   try {
     const url = new URL(String(value || ""));
-    if (url.protocol !== "https:" || !/(^|\.)platega\.io$/.test(url.hostname)) return "";
+
+    if (
+      url.protocol !== "https:" ||
+      !url.hostname ||
+      url.username ||
+      url.password
+    ) {
+      return "";
+    }
+
     return url.toString();
   } catch {
     return "";
@@ -1122,15 +1860,15 @@ async function startPlatega(order, user, origin) {
   const email = normalizeEmail(user.email);
   if (!email) return { error: "Для оплаты нужна почта покупателя", status: 400 };
   if (!Number.isInteger(Number(order.amount_rub)) || Number(order.amount_rub) < 1 || Number(order.amount_rub) > PAYMENT_MAX_RUB) {
-    return { error: "Сумма одного платежа не может быть больше 10 000 ₽", status: 400 };
+    return { error: "Платёжная система не проводит платёж на эту сумму.", status: 400 };
   }
   const response = await fetch(plategaEndpoint(), {
     method: "POST",
     headers: {
       "content-type": "application/json",
       accept: "application/json",
-      "X-MerchantId": env("PLATEGA_MERCHANT_ID"),
-      "X-Secret": env("PLATEGA_SECRET"),
+      "X-MerchantId": paymentConfig().merchantId,
+      "X-Secret": paymentConfig().secret,
     },
     body: JSON.stringify({
       paymentMethod: plategaMethod(),
@@ -1143,16 +1881,38 @@ async function startPlatega(order, user, origin) {
       metadata: { user_email: email, userId: user.id },
     }),
   });
-  const data = await response.json().catch(() => null);
-  const redirect = plategaRedirect(data?.redirect);
-  if (!response.ok || !redirect) return { error: "Platega не открыла оплату. Проверьте магазин и способ оплаты.", status: 502 };
+const responseText = await response.text();
+
+let data = null;
+try {
+  data = responseText ? JSON.parse(responseText) : null;
+} catch {
+  data = null;
+}
+
+const redirect = plategaRedirect(data?.redirect);
+
+if (!response.ok || !redirect) {
+  console.error("[Platega] Ошибка создания платежа:", {
+    httpStatus: response.status,
+    statusText: response.statusText,
+    message: data?.message || data?.error || null,
+    traceId: data?.traceId || data?.traceID || null,
+    responseBody: responseText.slice(0, 1000),
+  });
+
+  return {
+    error: `Не удалось создать платёж в Platega (HTTP ${response.status}). Подробности в логах сервера.`,
+    status: 502,
+  };
+}
   await sql("update orders set platega_id = $2 where id = $1", [order.id, String(data.transactionId || "").slice(0, 80)]);
   return { redirect };
 }
 
 async function loadKey(id, userId) {
   const rows = await sql(
-    `select id, label, expires_at, subscription_url, share_link, traffic_gb, client_email, client_uuid, sub_id, panel_api, inbound_id, demo, enabled, created_at
+    `select id, label, expires_at, subscription_url, share_link, traffic_gb, client_email, client_uuid, sub_id, panel_api, panel_id, inbound_id, demo, enabled, created_at
      from vpn_keys where id = $1 and user_id = $2`,
     [id, userId],
   );
@@ -1206,7 +1966,7 @@ async function fulfillDemo(orderId, userId) {
   if (!found) return { error: "Счёт не найден", status: 404 };
   if (found.order.status === "paid") return { ok: true };
   if (!xuiConfigured()) {
-    return { error: "Панель 3x-ui не подключена. В .env нужны отдельные строки XUI_BASE_URL, XUI_API_TOKEN и XUI_INBOUND_ID. Для самоподписанного сертификата добавьте XUI_INSECURE_TLS=1 и перезапустите сайт.", status: 503 };
+    return { error: "Панель 3x-ui не подключена. Добавьте её в админке: адрес, токен и номер входящего.", status: 503 };
   }
   if (found.order.demo) await sql("update orders set demo = false where id = $1 and status = 'pending'", [found.order.id]);
   try {
@@ -1270,6 +2030,183 @@ async function reissue(invId) {
   return { ok: true };
 }
 
+function accessParts(raw) {
+  const text = String(raw || "").trim();
+  if (!text || text.length > 4000) return null;
+  if (isShareLink(text)) {
+    const uuid = decodeURIComponent(text.replace(/^[a-z0-9]+:\/\//i, "").split("@")[0] || "");
+    if (!/^[0-9a-f-]{8,}/i.test(uuid)) return null;
+    return { kind: "uuid", value: uuid, share: text, url: "" };
+  }
+  const http = safeHttp(text.split(/\s+/)[0]);
+  if (http) {
+    const id = decodeURIComponent(http.split("?")[0].split("#")[0].split("/").filter(Boolean).pop() || "");
+    if (!id) return null;
+    return { kind: "sub", value: id, share: "", url: http };
+  }
+  const email = normalizeEmail(text);
+  if (email) return { kind: "email", value: email, share: "", url: "" };
+  if (/^[A-Za-z0-9_-]{6,80}$/.test(text)) return { kind: "sub", value: text, share: "", url: "" };
+  return null;
+}
+
+async function clientsBySubId(subId) {
+  const result = await panel(`/panel/api/clients/get/subId/${encodeURIComponent(subId)}`);
+  if (result.status === 404 && !result.json) return null;
+  if (result.json?.success === false || !Array.isArray(result.json?.obj)) return [];
+  const root = await subscriptionRoot();
+  return result.json.obj.flatMap((item) => {
+    const client = item?.client ?? item;
+    if (!client || typeof client.email !== "string") return [];
+    const links = Array.isArray(item.externalLinks) ? item.externalLinks : [];
+    const share = links.find((link) => link && link.kind === "link" && typeof link.value === "string" && isShareLink(link.value));
+    const inbound = Array.isArray(item.inboundIds) ? Number(item.inboundIds[0]) : inboundIds()[0];
+    return [present(client, client.email, Number.isInteger(inbound) ? inbound : null, "clients", share?.value, root)];
+  });
+}
+
+async function emailBySearch(query) {
+  const result = await panel(`/panel/api/clients/list/paged?search=${encodeURIComponent(query)}&pageSize=5`);
+  const items = result.json?.obj?.items;
+  if (!Array.isArray(items)) return "";
+  return String(items.find((item) => item?.email)?.email || "");
+}
+
+async function locateClient(parts) {
+  const panels = readyPanels();
+  if (!panels.length) return { error: "Панель 3x-ui не подключена. Добавьте её в админке: адрес, токен и номер входящего.", status: 503 };
+  for (const item of panels) {
+    const client = await runOnPanel(item, async () => {
+      try {
+        if (parts.kind === "email") return await findClient(parts.value);
+        if (parts.kind === "sub") {
+          const rows = await clientsBySubId(parts.value);
+          if (rows?.length) return rows[0];
+          if (rows === null) {
+            const email = await emailBySearch(parts.value);
+            return email ? findClient(email) : null;
+          }
+          return null;
+        }
+        const email = await emailBySearch(parts.value);
+        return email ? findClient(email) : null;
+      } catch {
+        return null;
+      }
+    });
+    if (client) return { panel: item, client };
+  }
+  return { error: "Такого ключа нет ни на одной панели. Проверьте ссылку или ключ доступа.", status: 404 };
+}
+
+async function importExistingKey({ emailRaw, access }) {
+  const email = normalizeEmail(emailRaw);
+  if (!email) return { error: "Введите почту покупателя", status: 400 };
+  const parts = accessParts(access);
+  if (!parts) return { error: "Вставьте ссылку подписки или ключ vless", status: 400 };
+  const located = await locateClient(parts);
+  if (located.error) return located;
+  const { panel, client } = located;
+  const expiresAt = client.expiresAtMs > 0 ? new Date(client.expiresAtMs).toISOString() : new Date(Date.now() + 3650 * DAY).toISOString();
+  const subscription = parts.url || client.subscriptionUrl;
+  if (!String(subscription || "").startsWith("http")) return { error: "Панель не вернула ссылку подписки. Вставьте полную ссылку, которой пользуется клиент.", status: 400 };
+  const share = parts.share || client.shareLink || "";
+  const enabled = client.enable !== false;
+  let userId = (await sql("select id from users where email = $1", [email]))[0]?.id;
+  if (!userId) {
+    userId = nid();
+    await sql("insert into users (id, email) values ($1, $2)", [userId, email]);
+  }
+  const existing = await sql("select id from vpn_keys where client_email = $1 or (client_uuid <> '' and client_uuid = $2) limit 1", [client.email, client.uuid || ""]);
+  let keyId = existing[0]?.id;
+  if (keyId) {
+    await sql(
+      `update vpn_keys set user_id = $1, expires_at = $2, subscription_url = $3, share_link = $4, sub_id = $5, client_uuid = $6,
+       enabled = $7, inbound_id = $8, panel_id = $9, panel_api = $10, client_email = $11, label = $11, demo = 0 where id = $12`,
+      [userId, expiresAt, subscription, share, client.subId || "", client.uuid || "", enabled ? 1 : 0, client.inboundId ?? null, panel.id, client.panelApi || "clients", client.email, keyId],
+    );
+  } else {
+    keyId = nid();
+    await sql(
+      `insert into vpn_keys
+        (id, user_id, label, client_email, client_uuid, sub_id, inbound_id, expires_at, traffic_gb, subscription_url, share_link, demo, panel_api, panel_id, enabled)
+       values ($1,$2,$3,$3,$4,$5,$6,$7,0,$8,$9,0,$10,$11,$12)`,
+      [keyId, userId, client.email, client.uuid || "", client.subId || "", client.inboundId ?? null, expiresAt, subscription, share, client.panelApi || "clients", panel.id, enabled ? 1 : 0],
+    );
+  }
+  const saved = await loadKey(keyId, userId);
+  const synced = saved ? await syncKey({ ...saved, panel_id: panel.id }, saved.client_email) : null;
+  const when = synced?.expires_at || expiresAt;
+  return { ok: true, email, expires: formatDate(when), updated: Boolean(existing[0]), active: synced?.active !== false };
+}
+
+async function deliverKeyMail(issued) {
+  if (!issued?.email || !String(issued.subscriptionUrl || "").startsWith("http")) return;
+  const from = loginFrom();
+  if (!from) return;
+  const verb = issued.renewed ? "Подписка продлена" : "Подписка оплачена";
+  const text = `${verb}.\n\n${issued.label} действует до ${issued.expires}.\n\nСсылка для Happ и Incy:\n${issued.subscriptionUrl}\n\nQR-код в этом письме. Его можно сканировать из приложения.`;
+  const html = `<div style="font-family:sans-serif;color:#111"><p>${esc(verb)}.</p><p>${esc(issued.label)} действует до <b>${esc(issued.expires)}</b>.</p><p>Ссылка для Happ и Incy:<br><a href="${esc(issued.subscriptionUrl)}">${esc(issued.subscriptionUrl)}</a></p><p><img src="cid:qr@lotvknp.top" alt="QR-код подписки" width="280" height="280"></p></div>`;
+  const qr = await QRCode.toBuffer(issued.subscriptionUrl, { width: 280, margin: 1, color: { dark: "#14352c", light: "#ffffff" } });
+  await sendPhpMail({ to: issued.email, subject: verb, text, from, html, qr });
+}
+
+async function deliverExpiryMail(row) {
+  const from = loginFrom();
+  if (!from || !row.email) return false;
+  const expires = formatDate(row.expires_at);
+  const left = Math.max(1, Math.ceil((new Date(row.expires_at).getTime() - Date.now()) / DAY));
+  const link = String(row.subscription_url || "");
+  const cabinet = cabinetUrl();
+  const linkText = link.startsWith("http") ? `\n\nСсылка подписки:\n${link}` : "";
+  const cabinetText = cabinet ? `\n\nПродлите её в личном кабинете:\n${cabinet}` : "\n\nПродлите её в личном кабинете, чтобы ключ не отключился.";
+  const text = `Подписка LotVPN заканчивается ${expires}. Осталось ${left} дн.${cabinetText}${linkText}`;
+  const image = link.startsWith("http") ? `<p><img src="cid:qr@lotvknp.top" alt="QR-код подписки" width="280" height="280"></p>` : "";
+  const cabinetHtml = cabinet
+    ? `<p>Продлите её в личном кабинете, чтобы ключ не отключился.</p><p><a href="${esc(cabinet)}" style="display:inline-block;background:#a94f79;color:#ffffff;text-decoration:none;font-weight:700;padding:12px 18px;border-radius:999px">Открыть личный кабинет</a></p>`
+    : `<p>Продлите её в личном кабинете, чтобы ключ не отключился.</p>`;
+  const html = `<div style="font-family:sans-serif;color:#111"><p>Подписка заканчивается <b>${esc(expires)}</b>. Осталось ${left} дн.</p>${cabinetHtml}${link.startsWith("http") ? `<p><a href="${esc(link)}">${esc(link)}</a></p>${image}` : ""}</div>`;
+  const qr = link.startsWith("http") ? await QRCode.toBuffer(link, { width: 280, margin: 1, color: { dark: "#14352c", light: "#ffffff" } }) : null;
+  await sendPhpMail({ to: row.email, subject: "Подписка LotVPN заканчивается", text, from, html, qr });
+  return true;
+}
+
+let reminding = false;
+
+async function sendDueReminders() {
+  if (reminding) return;
+  reminding = true;
+  try {
+    const until = new Date(Date.now() + 3 * DAY).toISOString();
+    const rows = await sql(
+      `select vpn_keys.id, vpn_keys.expires_at, vpn_keys.subscription_url, users.email
+       from vpn_keys join users on users.id = vpn_keys.user_id
+       where vpn_keys.enabled = 1 and vpn_keys.demo = 0
+         and vpn_keys.expires_at > lot_now() and vpn_keys.expires_at <= $1
+         and vpn_keys.remind_for <> vpn_keys.expires_at
+       limit 20`,
+      [until],
+    );
+    for (const row of rows) {
+      try {
+        await deliverExpiryMail(row);
+        await sql("update vpn_keys set remind_for = expires_at where id = $1 and expires_at = $2", [row.id, row.expires_at]);
+      } catch {
+        console.error("remind mail failed");
+      }
+    }
+  } finally {
+    reminding = false;
+  }
+}
+
+function startReminders() {
+  const delay = Number(process.env.LOTWEB_REMIND_DELAY_MS || 5000);
+  const run = () => sendDueReminders().catch(() => {});
+  setTimeout(run, Number.isFinite(delay) && delay >= 0 ? delay : 5000);
+  setInterval(run, 15 * 60 * 1000);
+}
+
 async function provision(invId, demo) {
   const claimed = await sql(
     `update orders set claim_until = now() + interval '60 seconds'
@@ -1283,17 +2220,11 @@ async function provision(invId, demo) {
   }
   try {
     const issued = await applyClaimed(invId, demo);
-    if (issued && !issued.demo && mailConfigured() && issued.subscriptionUrl.startsWith("http")) {
+    if (issued) {
       try {
-        const verb = issued.renewed ? "Ключ продлён" : "Ключ готов";
-        await sendMail(
-          issued.email,
-          verb,
-          `${verb}\n\n${issued.label} действует до ${issued.expires}.\nСсылка подписки:\n${issued.subscriptionUrl}\n\nВставьте её в Hiddify, v2rayNG, Streisand или Nekobox.`,
-          `<p>${esc(verb)}.</p><p>${esc(issued.label)} действует до ${esc(issued.expires)}.</p><p><a href="${esc(issued.subscriptionUrl)}">${esc(issued.subscriptionUrl)}</a></p>`,
-        );
+        await deliverKeyMail(issued);
       } catch {
-        // The key is already saved.
+        console.error("key mail failed");
       }
     }
   } catch (error) {
@@ -1323,7 +2254,8 @@ async function applyClaimed(invId, demo) {
       if (status[0]?.status === "paid") return "";
       await query(
         `update vpn_keys set expires_at = $2, traffic_gb = $3, subscription_url = $4, share_link = $5, demo = $6,
-         panel_api = $7, client_uuid = $8, sub_id = $9, inbound_id = $10 where id = $1`,
+         panel_api = $7, client_uuid = $8, sub_id = $9, inbound_id = $10,
+         panel_id = case when $11 <> '' then $11 else panel_id end where id = $1`,
         [
           stored.id,
           new Date(issued.expiresAtMs).toISOString(),
@@ -1335,6 +2267,7 @@ async function applyClaimed(invId, demo) {
           issued.uuid || stored.client_uuid,
           issued.subId || stored.sub_id,
           issued.inboundId ?? null,
+          issued.shopPanelId || "",
         ],
       );
       await query("update orders set status = 'paid', key_id = $2, paid_at = now(), last_error = null where id = $1", [order.id, stored.id]);
@@ -1344,16 +2277,22 @@ async function applyClaimed(invId, demo) {
     return { email, label: stored.label, expires: formatDate(new Date(issued.expiresAtMs)), subscriptionUrl: issued.subscriptionUrl, renewed: true, demo };
   }
   const target = await rememberExpiry(order, 0, plan.days);
-  const clientEmail = await freshClientEmail(ownerEmail);
+  const panel = demo ? null : await choosePanel();
+  if (!demo && !panel) throw new Error("Свободных мест на серверах нет. Напишите в поддержку.");
   const issued = demo
-    ? demoIssue(clientEmail, target)
-    : await issueClient({
-        email: clientEmail,
-        subId: randomBytes(8).toString("hex"),
-        uuid: randomUUID(),
-        expiryTime: target,
-        totalBytes: nextQuotaBytes(0, plan.trafficGb),
-        comment,
+    ? demoIssue(await freshClientEmail(ownerEmail), target)
+    : await runOnPanel(panel, async () => {
+        const clientEmail = await freshClientEmail(ownerEmail);
+        const created = await issueClient({
+          email: clientEmail,
+          subId: randomBytes(8).toString("hex"),
+          uuid: randomUUID(),
+          expiryTime: target,
+          totalBytes: nextQuotaBytes(0, plan.trafficGb),
+          comment,
+        });
+        created.shopPanelId = panel.id;
+        return created;
       });
   requireLink(issued.subscriptionUrl);
   const created = await transaction(async (query) => {
@@ -1363,8 +2302,8 @@ async function applyClaimed(invId, demo) {
     const keyId = nid();
     await query(
       `insert into vpn_keys
-        (id, user_id, label, client_email, client_uuid, sub_id, inbound_id, expires_at, traffic_gb, subscription_url, share_link, demo, panel_api)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+        (id, user_id, label, client_email, client_uuid, sub_id, inbound_id, expires_at, traffic_gb, subscription_url, share_link, demo, panel_api, panel_id)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
       [
         keyId,
         order.user_id,
@@ -1379,6 +2318,7 @@ async function applyClaimed(invId, demo) {
         issued.shareLink || "",
         demo,
         issued.panelApi,
+        issued.shopPanelId || "",
       ],
     );
     await query("update orders set status = 'paid', key_id = $2, paid_at = now(), last_error = null where id = $1", [order.id, keyId]);
@@ -1397,6 +2337,13 @@ async function applyClaimed(invId, demo) {
 }
 
 async function liveRenew(order, key, plan, comment) {
+  if (!panelStore.getStore()) {
+    const panel = await resolvePanelForKey(key);
+    if (!panel) throw new Error("Панель для этого ключа не найдена");
+    const issued = await runOnPanel(panel, () => liveRenew(order, key, plan, comment));
+    issued.shopPanelId = issued.shopPanelId || panel.id;
+    return issued;
+  }
   const peeked = key.panel_api === "demo" ? null : await findClient(key.client_email);
   if (!peeked && key.panel_api !== "demo") throw new Error("Ключ не найден в панели");
   const target = await rememberExpiry(order, peeked ? peeked.expiresAtMs : 0, plan.days);
@@ -1526,10 +2473,9 @@ function shopNotice() {
   if (liveCheckout()) return "";
   if (xuiConfigured()) return "Platega ещё не подключена, деньги не списываются. Демо-оплата создаёт настоящего клиента в панели 3x-ui.";
   const gaps = [];
-  if (!plategaConfigured()) gaps.push("в .env не заданы данные Platega");
-  if (!env("XUI_BASE_URL") || !(env("XUI_API_TOKEN") || (env("XUI_USERNAME") && env("XUI_PASSWORD")))) gaps.push("не задан адрес панели или токен");
-  if (!inboundIds().length) gaps.push("пустой XUI_INBOUND_ID");
-  return `Оплата пока учебная, деньги не уходят в Platega. ${gaps.join("; ")}. После правки .env выполните ./install.sh start.`;
+  if (!plategaConfigured()) gaps.push("В админке не задана платёжная система");
+  if (!readyPanels().length) gaps.push("Нет подключённой панели 3x-ui");
+  return `Оплата пока учебная, деньги не уходят в платёжную систему. ${gaps.join("; ")}. Настройки меняются в админке и начинают работать сразу.`;
 }
 
 function planJson(plan) {
@@ -1550,7 +2496,104 @@ function keyJson(key) {
   };
 }
 
-function sendPage(res) {
+function dayStamp(date = new Date()) {
+  return date.toISOString().slice(0, 10);
+}
+
+function visitPath(path) {
+  if (path === "/" || path === "") return "/";
+  if (path.startsWith("/pay/")) return "/pay";
+  if (["/login", "/cabinet", "/admin", "/privacy", "/terms", "/setup"].includes(path)) return path;
+  return "прочее";
+}
+
+async function recordVisit(req, path) {
+  const day = dayStamp();
+  const visitor = sha(`${clientIp(req)}|${String(req.headers["user-agent"] || "").slice(0, 120)}|${day}`).slice(0, 24);
+  await sql(
+    "insert into page_hits (day, path, views) values ($1, $2, 1) on conflict (day, path) do update set views = views + 1",
+    [day, visitPath(path)],
+  );
+  await sql("insert into visitors (day, visitor) values ($1, $2) on conflict (day, visitor) do nothing", [day, visitor]);
+}
+
+function recentDays(count) {
+  const days = [];
+  for (let offset = count - 1; offset >= 0; offset -= 1) days.push(dayStamp(new Date(Date.now() - offset * DAY)));
+  return days;
+}
+
+async function countOf(text, params = []) {
+  return Number((await sql(text, params))[0]?.count || 0);
+}
+
+async function adminStats() {
+  const days = recentDays(14);
+  const today = days[days.length - 1];
+  const weekStart = days[days.length - 7];
+  const active = await countOf("select count(*) as count from vpn_keys where demo = 0 and enabled = 1 and expires_at > lot_now()");
+  const expired = await countOf("select count(*) as count from vpn_keys where demo = 0 and expires_at <= lot_now()");
+  const disabled = await countOf("select count(*) as count from vpn_keys where demo = 0 and enabled = 0");
+  const users = await countOf("select count(*) as count from users");
+  const usersToday = await countOf("select count(*) as count from users where created_at >= $1", [today]);
+  const usersWeek = await countOf("select count(*) as count from users where created_at >= $1", [weekStart]);
+  const pending = await countOf("select count(*) as count from orders where status = 'pending'");
+  const paidToday = await countOf("select count(*) as count from orders where status = 'paid' and paid_at >= $1", [today]);
+  const paidWeek = await countOf("select count(*) as count from orders where status = 'paid' and paid_at >= $1", [weekStart]);
+  const revenueToday = await countOf("select coalesce(sum(amount_rub), 0) as count from orders where status = 'paid' and paid_at >= $1", [today]);
+  const revenueWeek = await countOf("select coalesce(sum(amount_rub), 0) as count from orders where status = 'paid' and paid_at >= $1", [weekStart]);
+  const loginsToday = await countOf("select count(*) as count from sessions where created_at >= $1", [today]);
+  const settings = existsSync(settingsFile) ? loadSettings() : emptySettings();
+  const counts = await panelCounts();
+  const unassigned = counts.get("") || 0;
+  const panels = settings.panels.slice().sort((a, b) => a.sort - b.sort).map((panel, index) => ({
+    title: panel.title,
+    used: (counts.get(panel.id) || 0) + (index === 0 ? unassigned : 0),
+    max: panel.maxClients,
+    enabled: panel.enabled,
+  }));
+  const hitRows = await sql("select day, sum(views) as views from page_hits where day >= $1 group by day", [days[0]]);
+  const uniqueRows = await sql("select day, count(*) as count from visitors where day >= $1 group by day", [days[0]]);
+  const hits = new Map(hitRows.map((row) => [row.day, Number(row.views)]));
+  const uniques = new Map(uniqueRows.map((row) => [row.day, Number(row.count)]));
+  const userDayRows = await sql("select substr(created_at, 1, 10) as day, count(*) as count from users where created_at >= $1 group by day", [days[0]]);
+  const paidDayRows = await sql("select substr(paid_at, 1, 10) as day, count(*) as count from orders where status = 'paid' and paid_at >= $1 group by day", [days[0]]);
+  const userDays = new Map(userDayRows.map((row) => [row.day, Number(row.count)]));
+  const paidDays = new Map(paidDayRows.map((row) => [row.day, Number(row.count)]));
+  const pages = await sql("select path, sum(views) as views from page_hits where day >= $1 group by path order by views desc limit 8", [weekStart]);
+  const joinedUsers = await sql("select email, created_at as at from users order by created_at desc limit 6");
+  const joinedOrders = await sql(
+    "select users.email, orders.status, orders.amount_rub, orders.kind, coalesce(orders.paid_at, orders.created_at) as at from orders join users on users.id = orders.user_id order by at desc limit 6",
+  );
+  const joinedLogins = await sql(
+    "select users.email, sessions.created_at as at from sessions join users on users.id = sessions.user_id order by sessions.created_at desc limit 6",
+  );
+  const activity = [
+    ...joinedUsers.map((row) => ({ at: row.at, text: `Новый пользователь ${row.email}` })),
+    ...joinedOrders.map((row) => ({ at: row.at, text: `${row.status === "paid" ? "Оплачен" : "Открыт"} счёт ${row.email}, ${row.amount_rub} ₽` })),
+    ...joinedLogins.map((row) => ({ at: row.at, text: `Вход ${row.email}` })),
+  ].sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 10);
+  return {
+    keys: { active, expired, disabled },
+    users: { total: users, today: usersToday, week: usersWeek },
+    orders: { pending, paidToday, paidWeek, revenueToday, revenueWeek },
+    loginsToday,
+    panels,
+    visits: {
+      today: hits.get(today) || 0,
+      week: days.slice(-7).reduce((sum, day) => sum + (hits.get(day) || 0), 0),
+      uniqueToday: uniques.get(today) || 0,
+      uniqueWeek: days.slice(-7).reduce((sum, day) => sum + (uniques.get(day) || 0), 0),
+      days: days.map((day) => ({ day, views: hits.get(day) || 0, unique: uniques.get(day) || 0, users: userDays.get(day) || 0, paid: paidDays.get(day) || 0 })),
+      pages: pages.map((row) => ({ path: row.path, views: Number(row.views) })),
+    },
+    activity,
+  };
+}
+
+function sendPage(req, res) {
+  const path = new URL(req.url || "/", "http://localhost").pathname;
+  if (path !== "/favicon.ico" && !/\.[a-z0-9]{2,5}$/i.test(path)) recordVisit(req, path).catch(() => {});
   send(res, 200, readFileSync(join(root, "page.html")), { "content-type": "text/html; charset=utf-8" });
 }
 
@@ -1574,13 +2617,13 @@ async function handle(req, res) {
   const url = new URL(req.url || "/", "http://localhost");
   const path = url.pathname;
   if (req.method === "HEAD") req.method = "GET";
-  if (req.method === "GET" && path === "/favicon.svg") {
-    send(res, 200, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#0b57d0"/><path d="M8 16h16M16 8v16" stroke="#fff" stroke-width="2"/></svg>`, { "content-type": "image/svg+xml" });
+  if (req.method === "GET" && (path === "/favicon.png" || path === "/favicon.ico" || path === "/favicon.svg")) {
+    send(res, 200, readFileSync(join(root, "favicon.png")), { "content-type": "image/png" });
     return;
   }
   if (req.method === "POST" && path === "/api/platega/callback") {
     if (!plategaConfigured()) return send(res, 404, "shop is not configured", { "content-type": "text/plain; charset=utf-8" });
-    if (!headerEquals(req.headers["x-merchantid"], env("PLATEGA_MERCHANT_ID")) || !headerEquals(req.headers["x-secret"], env("PLATEGA_SECRET"))) {
+    if (!headerEquals(req.headers["x-merchantid"], paymentConfig().merchantId) || !headerEquals(req.headers["x-secret"], paymentConfig().secret)) {
       return send(res, 401, "unauthorized", { "content-type": "text/plain; charset=utf-8" });
     }
     let body = {};
@@ -1613,7 +2656,7 @@ async function handle(req, res) {
     const body = JSON.parse((await readBody(req)) || "{}");
     const result = await requestLogin({ emailRaw: body.email, next: body.next, ip: clientIp(req) });
     if (result.error) return json(res, { error: result.error }, result.status);
-    return json(res, { ok: true, next: result.nextPath }, 200, { "set-cookie": cookieHeader(req, result.sessionToken) });
+    return json(res, { ok: true, email: result.email });
   }
   if (req.method === "POST" && path === "/api/auth/verify") {
     const body = JSON.parse((await readBody(req)) || "{}");
@@ -1641,12 +2684,21 @@ async function handle(req, res) {
       pending: pending.map((order) => ({ invId: order.inv_id, amountRub: order.amount_rub, planTitle: order.plan_title, lastError: order.last_error || "" })),
     });
   }
+  if (req.method === "GET" && path === "/api/admin/stats") {
+    if (!user) return json(res, { error: "Войдите по почте" }, 401);
+    if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);
+    return json(res, await adminStats());
+  }
   if (req.method === "GET" && path === "/api/admin") {
     if (!user) return json(res, { error: "Войдите по почте" }, 401);
     if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);
     const orders = await listRecentOrders();
+    const settings = await adminSettingsView();
     return json(res, {
       plans: (await listPlansAll()).map(planJson),
+      payment: settings.payment,
+      mail: settings.mail,
+      panels: settings.panels,
       orders: orders.map((order) => ({
         invId: order.inv_id,
         email: order.email,
@@ -1667,6 +2719,25 @@ async function handle(req, res) {
     }
   }
 
+  if (req.method === "GET" && path === "/api/admin/backup") {
+    if (!user) return json(res, { error: "Войдите по почте" }, 401);
+    if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);
+    const file = await createBackup();
+    const day = new Date().toISOString().slice(0, 10);
+    return send(res, 200, file, {
+      "content-type": "application/octet-stream",
+      "content-disposition": `attachment; filename="lotweb-${day}.db"`,
+    });
+  }
+  if (req.method === "POST" && path === "/api/admin/restore") {
+    if (!user) return json(res, { error: "Войдите по почте" }, 401);
+    if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);
+    const bytes = await readBodyBuffer(req, backupLimit);
+    const restored = await restoreBackup(bytes);
+    if (restored.error) return json(res, { error: restored.error }, restored.status);
+    await keepAdminSession(req, user);
+    return json(res, { ok: true, users: restored.users, keys: restored.keys, orders: restored.orders, plans: restored.plans });
+  }
   if (req.method === "POST" && path === "/api/admin/orders/clear") {
     if (!user) return json(res, { error: "Войдите по почте" }, 401);
     if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);
@@ -1680,6 +2751,14 @@ async function handle(req, res) {
     if (issued.error) return json(res, { error: issued.error }, issued.status);
     return json(res, { ok: true });
   }
+  if (req.method === "POST" && path === "/api/admin/keys") {
+    if (!user) return json(res, { error: "Войдите по почте" }, 401);
+    if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);
+    const body = JSON.parse((await readBody(req)) || "{}");
+    const added = await importExistingKey({ emailRaw: body.email, access: body.access });
+    if (added.error) return json(res, { error: added.error }, added.status);
+    return json(res, { ok: true, email: added.email, expires: added.expires, updated: added.updated, active: added.active });
+  }
   if (req.method === "POST" && path === "/api/admin/plans") {
     if (!user) return json(res, { error: "Войдите по почте" }, 401);
     if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);
@@ -1687,6 +2766,63 @@ async function handle(req, res) {
     const saved = await savePlan(body);
     if (saved.error) return json(res, { error: saved.error }, saved.status);
     return json(res, { ok: true });
+  }
+  if (req.method === "POST" && path === "/api/admin/payment") {
+    if (!user) return json(res, { error: "Войдите по почте" }, 401);
+    if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);
+    const body = JSON.parse((await readBody(req, 20000)) || "{}");
+    const saved = savePayment(body);
+    if (saved.error) return json(res, { error: saved.error }, saved.status);
+    return json(res, { ok: true });
+  }
+  if (req.method === "POST" && path === "/api/admin/mail") {
+    if (!user) return json(res, { error: "Войдите по почте" }, 401);
+    if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);
+    const body = JSON.parse((await readBody(req)) || "{}");
+    const saved = saveMailDomain(body);
+    if (saved.error) return json(res, { error: saved.error }, saved.status);
+    return json(res, { ok: true, domain: saved.domain });
+  }
+  if (req.method === "POST" && path === "/api/admin/mail-test") {
+    if (!user) return json(res, { error: "Войдите по почте" }, 401);
+    if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);
+    const from = loginFrom();
+    try {
+      await sendPhpMail({
+        to: user.email,
+        subject: "Проверка почты LotVPN",
+        text: `Это пробное письмо. Коды для входа уходят с адреса ${from}.`,
+        from,
+      });
+    } catch (error) {
+      console.error("test mail failed");
+      return json(res, { error: mailErrorText(error) }, 502);
+    }
+    return json(res, { ok: true, from });
+  }
+  if (req.method === "POST" && path === "/api/admin/panels") {
+    if (!user) return json(res, { error: "Войдите по почте" }, 401);
+    if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);
+    const body = JSON.parse((await readBody(req, 40000)) || "{}");
+    const saved = savePanel(body);
+    if (saved.error) return json(res, { error: saved.error }, saved.status);
+    return json(res, { ok: true });
+  }
+  if (req.method === "POST" && path === "/api/admin/panels/delete") {
+    if (!user) return json(res, { error: "Войдите по почте" }, 401);
+    if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);
+    const body = JSON.parse((await readBody(req)) || "{}");
+    const removed = deletePanel(String(body.id || ""));
+    if (removed.error) return json(res, { error: removed.error }, removed.status);
+    return json(res, { ok: true });
+  }
+  if (req.method === "POST" && path === "/api/admin/panels/test") {
+    if (!user) return json(res, { error: "Войдите по почте" }, 401);
+    if (!isAdmin(user)) return json(res, { error: "Нет доступа" }, 403);
+    const body = JSON.parse((await readBody(req, 40000)) || "{}");
+    const checked = await testPanel(body);
+    if (checked.error) return json(res, { error: checked.error }, checked.status);
+    return json(res, { ok: true, message: checked.message });
   }
   if (req.method === "POST" && path === "/api/orders") {
     if (!user) return json(res, { error: "Войдите по почте" }, 401);
@@ -1734,7 +2870,7 @@ async function handle(req, res) {
     send(res, 200, png, { "content-type": "image/png" });
     return;
   }
-  if (req.method === "GET" && !path.startsWith("/api/")) return sendPage(res);
+  if (req.method === "GET" && !path.startsWith("/api/")) return sendPage(req, res);
   send(res, 404, "not found", { "content-type": "text/plain; charset=utf-8" });
 }
 
@@ -1746,6 +2882,8 @@ const server = http.createServer((req, res) => {
   });
 });
 
-await applyPostgresSchema();
-if (!databaseUrl) await localDb();
+openSqlite();
+await importPostgres();
+await ensureCatalog(sql);
 server.listen(PORT, BIND);
+startReminders();

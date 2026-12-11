@@ -16,16 +16,19 @@ env_value() {
   printf '%s' "$line" | tr -d '[:space:]'
 }
 
-site_host() {
-  local host ip
+domain_host() {
+  local host
   host="$(env_value SITE_HOST)"
-  if [[ "$host" =~ ^[A-Za-z0-9.-]+$ ]]; then
-    printf '%s' "$host"
-    return 0
-  fi
+  [[ "$host" =~ ^[A-Za-z0-9.-]+$ ]] || return 1
+  [[ "$host" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && return 1
+  printf '%s' "$host"
+}
+
+public_ip() {
+  local ip
   ip="$(curl -4 -fsS --max-time 8 https://api.ipify.org || true)"
   if [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    printf '%s.nip.io' "$ip"
+    printf '%s' "$ip"
     return 0
   fi
   return 1
@@ -58,7 +61,7 @@ After=network.target
 [Service]
 WorkingDirectory=$(pwd)
 ${environment}
-ExecStart=$(command -v node) server.mjs
+ExecStart=$(command -v node) --disable-warning=ExperimentalWarning server.mjs
 Restart=on-failure
 
 [Install]
@@ -69,29 +72,80 @@ EOF
 }
 
 setup_https() {
-  local host
-  if ! host="$(site_host)"; then
-    echo "Публичный адрес не определился. Сайт останется на порту из PORT."
-    return 1
-  fi
   install_caddy
   mkdir -p /etc/caddy
-  cat >/etc/caddy/Caddyfile <<EOF
+  local host ip
+  if host="$(domain_host)"; then
+    cat >/etc/caddy/Caddyfile <<EOF
 ${host} {
 	reverse_proxy 127.0.0.1:3000
 }
 EOF
-  echo "Обновляю Caddy для https://${host}"
+    echo "Обновляю Caddy для https://${host}"
+  else
+    cat >/etc/caddy/Caddyfile <<EOF
+:80 {
+	reverse_proxy 127.0.0.1:3000
+}
+EOF
+    echo "Домена нет: сайт будет открываться по http://IP на порту 80"
+  fi
   systemctl enable caddy
   # reload без --no-block может ждать сертификат и не возвращать управление. Панель 3x-ui при этом не останавливаем.
   if ! timeout 20 systemctl reload --no-block caddy 2>/dev/null; then
-    timeout 25 systemctl restart caddy || echo "Caddy не поднялся за 25 секунд. Сайт на 443 может не открыться, панель 3x-ui этот шаг не трогает."
+    timeout 25 systemctl restart caddy || echo "Caddy не поднялся за 25 секунд. Сайт может не открыться, панель 3x-ui этот шаг не трогает."
   fi
   if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
     ufw allow 80/tcp
-    ufw allow 443/tcp
+    if [[ -n "${host:-}" ]]; then
+      ufw allow 443/tcp
+    fi
   fi
-  echo "Сайт открывается по адресу https://${host}"
+  if [[ -n "${host:-}" ]]; then
+    echo "Сайт открывается по адресу https://${host}"
+  elif ip="$(public_ip)"; then
+    echo "Сайт открывается по адресу http://${ip}"
+  else
+    echo "Сайт открывается по адресу http://IP-сервера"
+  fi
+}
+
+setup_php_mail() {
+  [[ "$(id -u)" -eq 0 ]] || return 0
+  if ! command -v php >/dev/null 2>&1; then
+    apt-get update
+    apt-get install -y php-cli
+  fi
+  local host
+  host="$(mail_domain)"
+  if ! command -v sendmail >/dev/null 2>&1; then
+    echo "postfix postfix/mailname string ${host}" | debconf-set-selections
+    echo "postfix postfix/main_mailer_type select Internet Site" | debconf-set-selections
+    DEBIAN_FRONTEND=noninteractive apt-get install -y postfix || echo "Postfix не установился. Пока на сервере нет sendmail, код на почту не уйдёт."
+  fi
+  if command -v postconf >/dev/null 2>&1; then
+    postconf -e "myhostname=${host}"
+    postconf -e "myorigin=${host}"
+    postconf -e "inet_interfaces=loopback-only"
+    postfix reload >/dev/null 2>&1 || systemctl reload postfix >/dev/null 2>&1 || true
+    echo "Письма с кодом уходят с noreply@${host}. Запись A домена на этот сервер для отправки не нужна."
+  fi
+}
+
+mail_domain() {
+  local host
+  host="$(env_value MAIL_DOMAIN)"
+  host="${host#http://}"
+  host="${host#https://}"
+  host="${host%%/*}"
+  if [[ "$host" == "lotvkno.top" ]]; then
+    host=""
+  fi
+  if [[ "$host" =~ ^[A-Za-z0-9.-]+$ ]] && [[ ! "$host" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    printf '%s' "$host"
+    return 0
+  fi
+  printf '%s' "lotvknp.top"
 }
 
 if [[ "${1:-}" == "start" ]]; then
@@ -105,6 +159,7 @@ if [[ "${1:-}" == "start" ]]; then
     echo "server.mjs старый: строки про настоящего клиента нет"
   fi
   if [[ -f /etc/systemd/system/lotweb.service ]] && command -v systemctl >/dev/null 2>&1 && [[ "$(id -u)" -eq 0 ]]; then
+    setup_php_mail
     bind=""
     if setup_https; then
       bind="127.0.0.1"
@@ -134,7 +189,7 @@ if [[ "${1:-}" == "start" ]]; then
     systemctl status lotweb --no-pager
     exit 0
   fi
-  exec node server.mjs
+  exec node --disable-warning=ExperimentalWarning server.mjs
 fi
 
 if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
