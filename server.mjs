@@ -1174,12 +1174,21 @@ async function panelCookie() {
   return value;
 }
 
+function clientUuid(client) {
+  const uuid = typeof client?.uuid === "string" ? client.uuid.trim() : "";
+  if (uuid) return uuid;
+  const id = client?.id;
+  if (typeof id === "string" && id.trim() && !/^\d+$/.test(id.trim())) return id.trim();
+  return "";
+}
+
 function present(client, email, inboundId, panelApi, shareLink, subRoot) {
-  const uuid = String(client.id || client.uuid || "");
+  const uuid = clientUuid(client);
   const subId = String(client.subId || "");
   const base = subRoot || subscriptionBase();
+  const panelEmail = typeof client.email === "string" && client.email ? client.email : email;
   return {
-    email,
+    email: panelEmail,
     uuid,
     subId,
     expiresAtMs: Number(client.expiryTime) || 0,
@@ -1392,15 +1401,26 @@ function panelClientBody(raw, overrides) {
   return body;
 }
 
+async function confirmClientUpdate(email, expiryTime) {
+  const confirmed = await findClient(email);
+  if (!confirmed) throw new Error("Панель не подтвердила обновление ключа");
+  const want = Number(expiryTime);
+  if (want > 0 && !(confirmed.expiresAtMs + 5000 >= want)) {
+    throw new Error("Панель не сохранила новый срок ключа");
+  }
+  return confirmed;
+}
+
 async function updateClient(current, overrides) {
   const next = panelClientBody(current.raw, {
-    id: current.uuid,
     email: current.email,
     subId: current.subId,
     expiryTime: current.expiresAtMs,
     enable: current.enable !== false,
     ...overrides,
   });
+  if (current.uuid) next.id = current.uuid;
+  else delete next.id;
   const bucket = panelMemoryBucket();
   if (current.panelApi === "clients" && !bucket.legacy) {
     const modern = await panel(`/panel/api/clients/update/${encodeURIComponent(current.email)}`, {
@@ -1410,10 +1430,11 @@ async function updateClient(current, overrides) {
     if (modern.status !== 404) {
       assertOk(modern, "Не удалось обновить ключ в панели");
       dropPanelCache();
-      return (await findClient(next.email)) ?? present({ ...current.raw, ...next }, next.email, current.inboundId, current.panelApi, current.shareLink, await subscriptionRoot());
+      return confirmClientUpdate(next.email, next.expiryTime);
     }
     bucket.legacy = true;
   }
+  if (!current.uuid) throw new Error("Панель не вернула идентификатор ключа");
   const legacy = await panel(`/panel/api/inbounds/updateClient/${encodeURIComponent(current.uuid)}`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -1424,7 +1445,7 @@ async function updateClient(current, overrides) {
   });
   assertOk(legacy, "Не удалось обновить ключ в панели");
   dropPanelCache();
-  return (await findClient(next.email)) ?? present({ ...current.raw, ...next }, next.email, current.inboundId, "inbounds", current.shareLink, await subscriptionRoot());
+  return confirmClientUpdate(next.email, next.expiryTime);
 }
 
 async function extendClientTo(input) {
@@ -1721,7 +1742,7 @@ async function resolvePanelForKey(key) {
   if (key?.client_email && key.panel_api !== "demo") {
     for (const item of panels) {
       const found = await runOnPanel(item, async () => {
-        try { return await findClient(key.client_email); } catch { return null; }
+        try { return await findPanelClient(key); } catch { return null; }
       });
       if (found) {
         if (key.id) await sql("update vpn_keys set panel_id = $2 where id = $1 and panel_id = ''", [key.id, item.id]);
@@ -1730,6 +1751,40 @@ async function resolvePanelForKey(key) {
     }
   }
   return panels[0] || null;
+}
+
+async function findPanelClient(key) {
+  if (key?.client_email) {
+    const byEmail = await findClient(key.client_email);
+    if (byEmail) return byEmail;
+  }
+  if (key?.sub_id) {
+    const rows = await clientsBySubId(key.sub_id);
+    if (rows?.length) return rows.find((item) => !key.client_uuid || item.uuid === key.client_uuid) || rows[0];
+  }
+  if (key?.client_uuid && !/^\d+$/.test(key.client_uuid)) {
+    const email = await emailBySearch(key.client_uuid);
+    if (email) return findClient(email);
+  }
+  return null;
+}
+
+async function pushPaidExpiry(key, client) {
+  const panelMs = Number(client.expiresAtMs) || 0;
+  const shopMs = new Date(key.expires_at).getTime();
+  if (!(panelMs > 0) || !(shopMs > panelMs + 60000)) return client;
+  const paid = await sql(
+    "select extend_until_ms from orders where key_id = $1 and kind = 'renew' and status = 'paid'",
+    [key.id],
+  );
+  const target = paid.reduce((max, row) => Math.max(max, Number(row.extend_until_ms) || 0), 0);
+  if (!(target > panelMs + 60000) || shopMs + 60000 < target) return client;
+  return extendClientTo({
+    email: client.email,
+    expiryTime: target,
+    addGb: 0,
+    comment: client.comment || "",
+  });
 }
 
 async function syncKey(key, wantedName) {
@@ -1741,20 +1796,31 @@ async function syncKey(key, wantedName) {
     return runOnPanel(panel, () => syncKey(key, wantedName));
   }
   try {
-    let client = await findClient(key.client_email);
+    let client = await findPanelClient(key);
     if (!client) return { ...key, status: "missing", active: false, unlimited: false };
-    if (wantedName && wantedName !== key.client_email) {
+    if (client.email && client.email !== key.client_email) {
+      key = { ...key, client_email: client.email };
+      await sql("update vpn_keys set client_email = $2 where id = $1", [key.id, client.email]);
+    }
+    client = await pushPaidExpiry(key, client);
+    if (wantedName && wantedName !== client.email) {
       const occupied = await findClient(wantedName);
-      if (!occupied || occupied.uuid === client.uuid) {
+      if (!occupied || (client.uuid && occupied.uuid === client.uuid)) {
         const previousUuid = client.uuid;
-        await updateClient(client, { email: wantedName });
-        const confirmed = await findClient(wantedName);
-        if (confirmed && confirmed.uuid === previousUuid) {
-          client = confirmed;
-          key = { ...key, client_email: confirmed.email, label: confirmed.email };
-          await sql("update vpn_keys set client_email = $2, label = $2 where id = $1", [key.id, confirmed.email]);
-        } else {
-          const still = await findClient(key.client_email);
+        const previousEmail = client.email;
+        try {
+          await updateClient(client, { email: wantedName });
+          const confirmed = await findClient(wantedName);
+          if (confirmed && (!previousUuid || confirmed.uuid === previousUuid)) {
+            client = confirmed;
+            key = { ...key, client_email: confirmed.email, label: confirmed.email };
+            await sql("update vpn_keys set client_email = $2, label = $2 where id = $1", [key.id, confirmed.email]);
+          } else {
+            const still = await findClient(previousEmail);
+            if (still) client = still;
+          }
+        } catch {
+          const still = await findClient(previousEmail);
           if (still) client = still;
         }
       }
@@ -2344,22 +2410,22 @@ async function liveRenew(order, key, plan, comment) {
     issued.shopPanelId = issued.shopPanelId || panel.id;
     return issued;
   }
-  const peeked = key.panel_api === "demo" ? null : await findClient(key.client_email);
+  const peeked = key.panel_api === "demo" ? null : await findPanelClient(key);
   if (!peeked && key.panel_api !== "demo") throw new Error("Ключ не найден в панели");
   const target = await rememberExpiry(order, peeked ? peeked.expiresAtMs : 0, plan.days);
   if (!peeked) {
     const created = await issueClient({
       email: key.client_email,
       subId: key.sub_id || randomBytes(8).toString("hex"),
-      uuid: key.client_uuid || randomUUID(),
+      uuid: key.client_uuid && !/^\d+$/.test(key.client_uuid) ? key.client_uuid : randomUUID(),
       expiryTime: target,
       totalBytes: nextQuotaBytes(0, plan.trafficGb),
       comment,
     });
     if (created.expiresAtMs + 5000 >= target) return created;
-    return extendClientTo({ email: key.client_email, expiryTime: target, addGb: plan.trafficGb, comment });
+    return extendClientTo({ email: created.email, expiryTime: target, addGb: plan.trafficGb, comment });
   }
-  return extendClientTo({ email: key.client_email, expiryTime: target, addGb: plan.trafficGb, comment });
+  return extendClientTo({ email: peeked.email, expiryTime: target, addGb: plan.trafficGb, comment });
 }
 
 async function demoRenew(order, key, days) {
